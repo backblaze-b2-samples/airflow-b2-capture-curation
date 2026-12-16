@@ -13,13 +13,16 @@ in half. `examples/captures-next/site-a/2026-01-16/` holds two more good capture
 ## 1. Set up
 
 This installs the locked dependencies (Airflow 3.4.1 and its Amazon provider, boto3, the MCAP
-library) into `.venv`, and copies the settings template. Create the bucket and key first, fill
-in `.env`, and keep `B2_SAMPLE_ROOT` exported: [setup-b2.md](setup-b2.md).
+library) into `.venv`, installs the `b2-capture-curation` command from this checkout so the
+steps below call it by name, and copies the settings template. Run the steps from the clone's
+folder: they read `examples/` and `.env` from there. Create the bucket and key first, fill in
+`.env`, and keep `B2_SAMPLE_ROOT` exported: [setup-b2.md](setup-b2.md).
 
 ```bash
 git clone https://github.com/backblaze-b2-samples/airflow-b2-capture-curation
 cd airflow-b2-capture-curation
 make setup
+make install
 cp .env.example .env
 ```
 
@@ -27,8 +30,8 @@ cp .env.example .env
 
 **In the terminal:**
 
-- `make setup` ends without an error.
-- `uv run b2-capture-curation --version` prints the version.
+- `make setup` and `make install` end without an error.
+- `b2-capture-curation --version` prints the version.
 - `ffprobe -version` prints a version (FFmpeg is installed).
 
 **On disk:**
@@ -44,7 +47,7 @@ root prefix, and records each key in `.local/capture-curation/` so that cleanup 
 them later.
 
 ```bash
-uv run b2-capture-curation upload examples/captures --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation upload examples/captures --prefix "$B2_SAMPLE_ROOT"
 ```
 
 **Expected:**
@@ -62,7 +65,7 @@ run discovers the six captures, quarantines `ep-0005` and `ep-0006`, re-encodes 
 with FFmpeg, downsamples their logs with the MCAP library, and publishes release v1.
 
 ```bash
-uv run b2-capture-curation run --scheduled --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation run --scheduled --prefix "$B2_SAMPLE_ROOT"
 ```
 
 **Expected:**
@@ -88,7 +91,7 @@ This downloads every file the v1 manifest lists and compares its size and SHA-25
 manifest.
 
 ```bash
-uv run b2-capture-curation summary --verify --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation summary --verify --prefix "$B2_SAMPLE_ROOT"
 ```
 
 **Expected:**
@@ -105,8 +108,8 @@ the same connection as the DAG. The first command lists them; the second prints 
 `discover` log.
 
 ```bash
-uv run b2-capture-curation logs --prefix "$B2_SAMPLE_ROOT"
-uv run b2-capture-curation logs --task discover --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation logs --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation logs --task discover --prefix "$B2_SAMPLE_ROOT"
 ```
 
 **Expected:**
@@ -123,8 +126,8 @@ captures, since v1's manifest lists the first four and the quarantine records co
 two.
 
 ```bash
-uv run b2-capture-curation upload examples/captures-next --prefix "$B2_SAMPLE_ROOT"
-uv run b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation upload examples/captures-next --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
 ```
 
 **Expected:**
@@ -139,7 +142,7 @@ uv run b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
 ## 7. Run once more with nothing new
 
 ```bash
-uv run b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
 ```
 
 **Expected:**
@@ -156,7 +159,7 @@ first with the toggle next to its name: that starts a scheduled run at once, and
 starts more. Stop Airflow with Ctrl+C; the next `run` pauses the DAG again.
 
 ```bash
-uv run b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" standalone
+b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" standalone
 ```
 
 **Expected:**
@@ -173,7 +176,7 @@ wrote under your prefix (quarantine, staging, releases, task logs), and the loca
 for the prefix. It refuses a prefix that this folder never uploaded to.
 
 ```bash
-uv run b2-capture-curation cleanup --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation cleanup --prefix "$B2_SAMPLE_ROOT"
 ```
 
 **Expected:**
