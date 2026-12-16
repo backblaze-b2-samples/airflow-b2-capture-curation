@@ -61,12 +61,16 @@ with `airflow dags trigger capture_curation --conf '<json>'` can change them.
 
 `compose.yaml` runs the same Airflow standalone in a container (Debian, Python 3.12, FFmpeg,
 the locked dependencies) and serves the UI on `http://localhost:8080`. It reads `B2_*` from
-`.env` and the root prefix from `B2_SAMPLE_ROOT` in your shell. The DAG runs hourly, and once
-right away when you unpause it in the UI.
+`.env`, mounts `examples/` read-only, and keeps its state (Airflow database, upload records) in
+a named volume. The root prefix comes from `B2_SAMPLE_ROOT` in your shell: keep it exported in
+the shell where you run every `docker compose` command below, `down` included, since Compose
+reads it for each of them.
+
+This builds the image and starts Airflow in the background:
 
 ```bash
 export B2_SAMPLE_ROOT=airflow-b2-capture-curation/my-first-run/
-docker compose up --build
+docker compose up --build -d
 ```
 
 Airflow prints the generated password for the UI user `admin` when it first starts; this shows
@@ -76,11 +80,38 @@ it again:
 docker compose logs airflow | grep "Password for user"
 ```
 
-To trigger a run from the command line instead of the UI:
+This uploads the committed example captures to `raw/` under your prefix, from inside the
+container:
+
+```bash
+docker compose exec airflow b2-capture-curation upload examples/captures --prefix "$B2_SAMPLE_ROOT"
+```
+
+The DAG starts paused. Unpausing it, here or in the UI, starts a scheduled run at once; after
+that it runs hourly:
+
+```bash
+docker compose exec airflow b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" dags unpause capture_curation
+```
+
+To start another run from the command line instead of the UI, once the DAG is unpaused:
 
 ```bash
 docker compose exec airflow b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" dags trigger capture_curation
 ```
 
-`docker compose down` stops it; add `-v` to delete the Airflow state volume as well (the data
-in B2 stays).
+`dags list-runs capture_curation` in place of `dags trigger` shows each run's state, as does
+the UI. When the run has finished, this checks the release and lists the task logs in B2:
+
+```bash
+docker compose exec airflow b2-capture-curation summary --verify --prefix "$B2_SAMPLE_ROOT"
+docker compose exec airflow b2-capture-curation logs --prefix "$B2_SAMPLE_ROOT"
+```
+
+Cleanup runs inside the container too, because the record of uploaded keys is in its volume.
+Then `down -v` stops Airflow and deletes the volume:
+
+```bash
+docker compose exec airflow b2-capture-curation cleanup --prefix "$B2_SAMPLE_ROOT"
+docker compose down -v
+```
