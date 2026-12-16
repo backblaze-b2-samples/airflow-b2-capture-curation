@@ -93,8 +93,9 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
 - The curation settings are DAG params set for the generated captures: `video_fps` 10,
   `video_width` 320, `sample_hz` 10, `topics` `/imu`, `/odom`, `/camera/frame`,
   `min_duration_s` 2. Set them for your own data in the Airflow UI or DAG file. Captures
-  without the listed topics or shorter than `min_duration_s` are left out and listed in the
-  manifest's `filtered`, not quarantined.
+  without the listed topics or shorter than `min_duration_s` are left out, not quarantined:
+  the next release's manifest lists them under `filtered`, and until a release is published
+  each cycle checks them again.
 - Each manifest lists every episode released so far; new files go into the new version's
   folder and earlier files are referenced where they are. A version folder without
   `manifest.json` (an interrupted publish) is never a release; the next attempt publishes the

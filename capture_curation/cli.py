@@ -159,8 +159,12 @@ def cmd_demo(a) -> int:
     work = runner.STATE / "captures" / runner.slug(prefix)
     cmd_generate(argparse.Namespace(out=str(work), episodes=a.episodes, corrupt=1, incomplete=1, seconds=a.seconds,
                                     site="site-a", date=date.today().isoformat(), seed=7, start=0))
-    upload(s, work, prefix)
-    run = run_once(s, prefix, scheduled=True, port=a.port)
+    try:
+        upload(s, work, prefix)
+        run = run_once(s, prefix, scheduled=True, port=a.port)
+    except BaseException:
+        say("The demo stopped. To remove what it wrote so far: b2-capture-curation cleanup --prefix %s" % prefix)
+        raise
     print("Scheduled run %s finished: %s (%.0f s since the demo started)" % (run["run_id"], run.get("state"),
                                                                             time.monotonic() - t0))
     rc = print_summary(s, prefix, DEFAULT_DATASET, verify=True)

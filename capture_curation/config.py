@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -176,6 +177,12 @@ def airflow_env(s: Settings, prefix: str, home: Path, *, schedule: str | None = 
     }
     if schedule:
         env["CAPTURE_CURATION_SCHEDULE"] = schedule
+    # `airflow standalone` starts its components as `airflow ...` from PATH. After
+    # `uv tool install` or `uvx`, this interpreter's bin folder (which holds that `airflow`) is
+    # not on PATH, so it goes first. Not resolved: a venv's python is a symlink.
+    bin_dir = os.path.dirname(sys.executable)
+    env["PATH"] = os.pathsep.join([bin_dir] + [p for p in os.environ.get("PATH", "").split(os.pathsep)
+                                               if p and p != bin_dir])
     # The API server and UI listen on this machine only; the Docker image sets 0.0.0.0 so the
     # published port (bound to 127.0.0.1 on the host) reaches it.
     env["AIRFLOW__API__HOST"] = os.environ.get("AIRFLOW__API__HOST") or "127.0.0.1"

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -31,8 +33,6 @@ def home_for(prefix: str) -> Path:
 
 def forget(prefix: str) -> None:
     """Remove the local Airflow home and generated captures of a prefix (after cleanup)."""
-    import shutil
-
     for d in (home_for(prefix), (STATE / "captures" / slug(prefix)).resolve()):
         shutil.rmtree(d, ignore_errors=True)
 
@@ -76,23 +76,36 @@ class Airflow:
 
     def start(self, timeout: int = 300) -> None:
         log_path = self.home / "standalone.log"
+        if not shutil.which("airflow", path=self.env.get("PATH")):
+            raise AirflowError("the `airflow` command is not on PATH for Airflow standalone, which starts its "
+                               "components with it; reinstall the sample (`uv tool install ...` or `make setup`)")
         self.say("Starting Airflow standalone (API server on http://localhost:%d, scheduler, DAG processor); "
                  "starting takes about 30 seconds. Output: %s"
                  % (self.port, log_path))
+        start_at = log_path.stat().st_size if log_path.exists() else 0
         logf = open(log_path, "ab")
         self.proc = subprocess.Popen([sys.executable, "-m", "airflow", "standalone"], env=self.env, stdout=logf,
                                      stderr=subprocess.STDOUT, start_new_session=True)
-        t0 = time.monotonic()
+        t0, last_note = time.monotonic(), time.monotonic()
         while time.monotonic() - t0 < timeout:
             if self.proc.poll() is not None:
-                raise AirflowError("Airflow standalone exited (code %s); see %s" % (self.proc.returncode, log_path))
+                raise AirflowError("Airflow standalone exited (code %s): %s; see %s" % (
+                    self.proc.returncode, standalone_error(log_path, start_at) or "no error line", log_path))
+            err = standalone_error(log_path, start_at)
+            if err:
+                self.stop()
+                raise AirflowError("Airflow standalone failed to start a component: %s; see %s" % (err, log_path))
             # `dags unpause` exits 0 even before the DAG processor has stored the DAG, so the
             # state is read back before going on.
             self.cli("dags", "unpause", DAG_ID, "-o", "json", check=False, timeout=120)
             if self.is_paused() is False:
                 self.say("Airflow is up after %.0f s; DAG %s is unpaused." % (time.monotonic() - t0, DAG_ID))
                 return
+            if time.monotonic() - last_note >= 10:
+                self.say("  still starting Airflow (%.0f s)" % (time.monotonic() - t0))
+                last_note = time.monotonic()
             time.sleep(5)
+        self.stop()
         raise AirflowError("Airflow did not load DAG %s within %d s; see %s" % (DAG_ID, timeout, log_path))
 
     def stop(self) -> None:
@@ -140,25 +153,49 @@ class Airflow:
     def wait(self, *, run_id: str | None = None, scheduled: bool = False, after: set | None = None,
              timeout: int = 900) -> dict:
         """Wait until the given run (or the first scheduled run not in `after`) finishes."""
-        t0, seen_state = time.monotonic(), None
+        t0, seen_state, last_note = time.monotonic(), None, time.monotonic()
         while time.monotonic() - t0 < timeout:
+            if self.proc and self.proc.poll() is not None:
+                raise AirflowError("Airflow standalone exited (code %s) while waiting for the run; see %s"
+                                   % (self.proc.returncode, self.home / "standalone.log"))
+            state, rid, found = None, run_id, {}
             for run in self.runs():
-                rid = run.get("run_id") or run.get("dag_run_id")
-                if run_id and rid != run_id:
+                r = run.get("run_id") or run.get("dag_run_id")
+                if run_id and r != run_id:
                     continue
-                if scheduled and not str(rid).startswith("scheduled__"):
+                if scheduled and not str(r).startswith("scheduled__"):
                     continue
-                if after and rid in after:
+                if after and r in after:
                     continue
-                state = run.get("state")
-                if state != seen_state:
-                    self.say("Run %s: %s (%.0f s)" % (rid, state, time.monotonic() - t0))
-                    seen_state = state
-                if state in ("success", "failed"):
-                    if state == "failed":
-                        raise AirflowError("run %s failed; task logs are in B2 under %sairflow/logs/ and "
-                                           "in %s/logs" % (rid, self.prefix, self.home))
-                    return dict(run, run_id=rid)
+                rid, state, found = r, run.get("state"), run
                 break
+            elapsed = time.monotonic() - t0
+            if state != seen_state or time.monotonic() - last_note >= 10:
+                self.say("Run %s: %s (%.0f s)" % (rid or "not created yet", state or "waiting", elapsed))
+                seen_state, last_note = state, time.monotonic()
+            if state in ("success", "failed"):
+                if state == "failed":
+                    raise AirflowError("run %s failed; task logs are in B2 under %sairflow/logs/ and "
+                                       "in %s/logs" % (rid, self.prefix, self.home))
+                return dict(found, run_id=rid)
             time.sleep(5)
         raise AirflowError("no finished run within %d s" % timeout)
+
+
+_EXC = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception)): (.*)$")
+
+
+def standalone_error(log_path: Path, start: int = 0) -> str:
+    """The first exception line `airflow standalone` itself printed (component log lines carry a
+    `name |` prefix and are not matched)."""
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(start)
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        m = _EXC.match(line.rstrip("\r"))
+        if m:
+            return "%s: %s" % (m.group(1), m.group(2)[:200])
+    return ""
