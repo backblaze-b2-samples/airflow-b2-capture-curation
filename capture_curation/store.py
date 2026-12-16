@@ -8,6 +8,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from .config import SETUP_DOC
 
+# The largest object one PutObject (and one CopyObject) may write. Staging uploads stay below it
+# as a single PUT, so their ETag is the MD5 of the content and publish can check copies by it.
+SINGLE_PUT_LIMIT = 5 * 1024 ** 3
+
 
 class StorageError(Exception):
     """B2 refused or failed an operation. The message names the key, never a secret."""
@@ -130,7 +134,14 @@ class HookStore(Store):
 
     @guarded
     def upload(self, key: str, path: Path, content_type: str = "application/octet-stream") -> None:
-        self.hook.load_file(filename=str(path), key=key, bucket_name=self.bucket, replace=True)
+        # One PutObject through the hook's client (same endpoint and user agent), not
+        # S3Hook.load_file: that switches to a multipart upload above 8 MB, and a multipart ETag
+        # is not the MD5 that publish checks each release copy against.
+        if Path(path).stat().st_size > SINGLE_PUT_LIMIT:
+            raise StorageError("%s is over 5 GB, the limit of a single upload and of the copy into a "
+                               "release; lower video_width, video_fps or sample_hz" % key)
+        with open(path, "rb") as f:
+            self.client.put_object(Bucket=self.bucket, Key=key, Body=f, ContentType=content_type)
 
     @guarded
     def put_bytes(self, key: str, data: bytes, content_type: str = "application/json") -> None:

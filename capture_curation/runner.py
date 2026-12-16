@@ -144,11 +144,25 @@ class Airflow:
     def pause(self) -> None:
         self.cli("dags", "pause", DAG_ID, check=False)
 
-    def trigger(self) -> str:
-        """Start a run through the Airflow CLI; returns its run id."""
+    def trigger(self, conf: dict | None = None) -> str:
+        """Start a run through the Airflow CLI, with DAG params in `conf`; returns its run id."""
         rid = "manual__" + datetime.now(timezone.utc).isoformat()
-        self.cli("dags", "trigger", DAG_ID, "--run-id", rid)
+        extra = ("--conf", json.dumps(conf)) if conf else ()
+        self.cli("dags", "trigger", DAG_ID, "--run-id", rid, *extra)
         return rid
+
+    def failed_tasks(self, run_id: str) -> list[str]:
+        """Task ids that failed in a run, in DAG order as Airflow lists them; [] if unknown."""
+        r = self.cli("tasks", "states-for-dag-run", DAG_ID, run_id, "-o", "json", check=False, timeout=120)
+        try:
+            rows = json.loads(r.stdout or "[]") if r.returncode == 0 else []
+        except ValueError:
+            return []
+        out = []
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("state") == "failed" and row.get("task_id") not in out:
+                out.append(row["task_id"])
+        return out
 
     def wait(self, *, run_id: str | None = None, scheduled: bool = False, after: set | None = None,
              timeout: int = 900) -> dict:
@@ -175,8 +189,12 @@ class Airflow:
                 seen_state, last_note = state, time.monotonic()
             if state in ("success", "failed"):
                 if state == "failed":
-                    raise AirflowError("run %s failed; task logs are in B2 under %sairflow/logs/ and "
-                                       "in %s/logs" % (rid, self.prefix, self.home))
+                    failed = self.failed_tasks(rid)
+                    raise AirflowError(
+                        "run %s failed%s; see why with: b2-capture-curation logs --prefix %s --task %s "
+                        "(task logs are in B2 under %sairflow/logs/ and in %s/logs)"
+                        % (rid, " in task %s" % ", ".join(failed) if failed else "", self.prefix,
+                           failed[0] if failed else "<task>", self.prefix, self.home))
                 return dict(found, run_id=rid)
             time.sleep(5)
         raise AirflowError("no finished run within %d s" % timeout)

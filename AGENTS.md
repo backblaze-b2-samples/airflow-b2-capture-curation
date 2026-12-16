@@ -29,7 +29,7 @@ standalone and inspects releases, logs and cleanup.
 |---|---|---|
 | Setup | `make setup` | No |
 | Offline tests | `make unit` | No |
-| Offline and real-B2 end-to-end tests | `make test` (optional `TEST_PREFIX`, `KEEP_TEST_OBJECTS=1`) | Yes, for the end-to-end test |
+| Offline and real-B2 end-to-end tests | `make test` (optional `TEST_PREFIX`, `TEST_PREFIX_LARGE`, `KEEP_TEST_OBJECTS=1`) | Yes, for the end-to-end tests |
 | Demo against real B2 | `make demo PREFIX="$B2_SAMPLE_ROOT"` | Yes |
 | Airflow UI for a prefix | `make ui PREFIX="$B2_SAMPLE_ROOT"` | Yes |
 | Cleanup | `make cleanup PREFIX=<root printed by demo>` | Yes |
@@ -57,15 +57,22 @@ standalone and inspects releases, logs and cleanup.
 - Every key goes under a root prefix given at run time (`--prefix`): `raw/`, `raw/quarantine/`,
   `staging/<run-id>/`, `datasets/<name>/v<n>/`, `airflow/logs/`. `demo` writes under
   `<base>demo-<UTC timestamp>/`, base `airflow-b2-capture-curation/` by default; the
-  end-to-end test under `TEST_PREFIX` or `airflow-b2-capture-curation/test-<UTC timestamp>/`.
-  Both clean up only what they wrote.
+  end-to-end test under `TEST_PREFIX` or `airflow-b2-capture-curation/test-<UTC timestamp>/`,
+  and the large-file one (files over 8 MB, multipart raw uploads) under `TEST_PREFIX_LARGE` or
+  `airflow-b2-capture-curation/test-large-<UTC timestamp>/`. All clean up only what they wrote.
 
 ## Conventions
 
-- Raw captures are never changed or removed by the DAG: quarantine copies them. The manifest
-  is written after every release file is copied and checked (size and ETag); a `v<n>/` without
+- Raw captures are never changed or removed by the DAG: quarantine copies them, checks each
+  copy, then writes its record. The manifest is written after every release file is copied and
+  checked (size, and an ETag equal to the MD5 `transform` computed); a `v<n>/` without
   `manifest.json` is not a release, and the next run takes the next number. Keep both
-  properties; `tests/test_curation.py` checks them.
+  properties; `tests/test_curation.py` and `tests/test_large_files.py` check them.
+- Copies are never checked against their source's ETag: a multipart upload (boto3
+  `upload_file` and `S3Hook.load_file` above 8 MB, or a robot's own uploader) has an ETag
+  `<hex>-<parts>` that is not an MD5, while a CopyObject result's ETag is the MD5 of the
+  content. Staging uploads are one PutObject through the hook's client (up to 5 GB), never
+  `load_file`. The test `FakeStore` emulates multipart ETags.
 - Credentials, bucket names, account and bucket ids, tokens and signed URLs never reach output,
   logs or commits. The Airflow environment holds the key only in `AIRFLOW_CONN_B2_DEFAULT`;
   never print it. `.env` and `.local/` stay gitignored.

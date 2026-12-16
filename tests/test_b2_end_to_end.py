@@ -120,3 +120,70 @@ def test_dag_end_to_end(tmp_path):
     if os.environ.get("KEEP_TEST_OBJECTS") != "1":
         assert cli.main(["cleanup", "--prefix", prefix]) == 0
         assert not store.list(prefix)
+
+
+def test_large_files_end_to_end(tmp_path):
+    """Files over 8 MB: multipart raw uploads, their quarantine, a 12 MB curated log, run conf.
+
+    Writes under TEST_PREFIX_LARGE, or a fresh airflow-b2-capture-curation/test-large-<UTC>/.
+    """
+    import random
+
+    from capture_curation import captures, cli, config, curation, ledger, runner
+    from capture_curation.store import Store
+    from conftest import write_big_mcap
+
+    s = config.settings()
+    prefix = config.normalize_prefix(os.environ.get("TEST_PREFIX_LARGE") or
+                                     "%s/test-large-%s/" % (config.DEFAULT_PREFIX_ROOT,
+                                                            datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
+    client = config.s3_client(s)
+    store = Store(client, s.bucket)
+    note("large-file prefix %s" % prefix)
+
+    d = tmp_path / "site-big" / "2026-03-01"
+    d.mkdir(parents=True)
+    write_big_mcap(d / "big-0001.mcap")
+    captures.write_mp4(d / "big-0001.mp4", 3, 1)
+    (d / "big-0002.mcap").write_bytes(random.Random(5).randbytes(9 * 1024 * 1024))  # not an MCAP: corrupt
+    captures.write_mp4(d / "big-0002.mp4", 3, 2)
+    raw_sha = {}
+    for p in sorted(d.iterdir()):
+        rel = "raw/site-big/2026-03-01/" + p.name
+        # boto3's managed upload, as robot tooling often uses: multipart above 8 MB.
+        client.upload_file(str(p), s.bucket, prefix + rel)
+        ledger.add(prefix, [rel])
+        raw_sha[rel] = sha(p.read_bytes())
+    raw = {o["Key"][len(prefix):]: o for o in store.list(prefix + "raw/")}
+    note("raw: %s" % ", ".join("%s %d B%s" % (k.rsplit("/", 1)[1], o["Size"], " multipart" if "-" in o["ETag"] else "")
+                               for k, o in sorted(raw.items())))
+    assert "-" in raw["raw/site-big/2026-03-01/big-0001.mcap"]["ETag"]
+    assert "-" in raw["raw/site-big/2026-03-01/big-0002.mcap"]["ETag"]
+
+    af = runner.Airflow(s, prefix, schedule="none")
+    try:
+        af.start()
+        # Without /odom the default topics would leave big-0001 out: it is released only if the
+        # conf reaches the DAG.
+        run = af.wait(run_id=af.trigger({"topics": ["/imu", "/camera/frame"]}))
+        note("run %s: %s" % (run["run_id"], run["state"]))
+    finally:
+        af.stop()
+
+    m = curation.latest_manifest(store, prefix, DS)
+    assert m["version"] == 1 and m["options"]["topics"] == ["/imu", "/camera/frame"]
+    assert [e["id"] for e in m["episodes"]] == ["site-big/2026-03-01/big-0001"]
+    files = {f["key"].rsplit("/", 1)[1]: f for f in m["episodes"][0]["files"]}
+    note("curated: %s" % ", ".join("%s %d B" % (k, f["size"]) for k, f in sorted(files.items())))
+    assert files["log.mcap"]["size"] > 8 * 1024 * 1024
+    assert not curation.verify_release(store, prefix, m)["mismatched"]
+    assert [q["status"] for q in m["quarantined"]] == ["corrupt"]
+    qdir = prefix + "raw/quarantine/site-big/2026-03-01/big-0002/"
+    for ext in (".mcap", ".mp4"):
+        assert sha(store.get_bytes(qdir + "big-0002" + ext)) == raw_sha["raw/site-big/2026-03-01/big-0002" + ext]
+    for k, h in raw_sha.items():
+        assert sha(store.get_bytes(prefix + k)) == h
+
+    if os.environ.get("KEEP_TEST_OBJECTS") != "1":
+        assert cli.main(["cleanup", "--prefix", prefix]) == 0
+        assert not store.list(prefix)

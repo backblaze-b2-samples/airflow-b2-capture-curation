@@ -92,10 +92,13 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
   Content problems such as a frozen camera or sensor dropouts are not detected.
 - The curation settings are DAG params set for the generated captures: `video_fps` 10,
   `video_width` 320, `sample_hz` 10, `topics` `/imu`, `/odom`, `/camera/frame`,
-  `min_duration_s` 2. Set them for your own data in the Airflow UI or DAG file. Captures
-  without the listed topics or shorter than `min_duration_s` are left out, not quarantined:
-  the next release's manifest lists them under `filtered`, and until a release is published
-  each cycle checks them again.
+  `min_duration_s` 2. Set them for your own data with `run --topics` and `run --conf`, in the
+  Airflow UI or in the DAG file. Captures without the listed topics or shorter than
+  `min_duration_s` are left out, not quarantined: the reason is only in the `validate` task
+  log, the next release's manifest lists them under `filtered`, and until then each cycle
+  checks them again.
+- Downsampling a compressed-video topic inside the MCAP (`sample_hz`) leaves that topic
+  undecodable as video; `camera.mp4` is the curated video.
 - Each manifest lists every episode released so far; new files go into the new version's
   folder and earlier files are referenced where they are. A version folder without
   `manifest.json` (an interrupted publish) is never a release; the next attempt publishes the
@@ -122,9 +125,14 @@ Everything goes under the root prefix you pass: `raw/`, `raw/quarantine/`, `stag
 demo or `upload` wrote from this folder and everything the DAG wrote under that root.
 
 **How do I run it on my own captures?**
-Upload them as `raw/<site>/<date>/<episode>.mcap` and `.mp4` under your root prefix (`upload`
-does this for a local folder), set the DAG params for your topics and rates, and start Airflow
-with `b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" standalone`.
+Lay them out as `<site>/<date>/<episode>.mcap` and `.mp4`, upload, and pass your MCAP channel
+names: with the default topics a real recording is usually left out. See
+[Your own recordings](docs/commands.md#your-own-recordings).
+
+```bash
+b2-capture-curation upload my-recordings --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation run --prefix "$B2_SAMPLE_ROOT" --topics /camera,/imu --conf '{"sample_hz": 5}'
+```
 
 **Why does B2 answer `AccessDenied`?**
 The application key is limited to a prefix and the sample used another one. See
