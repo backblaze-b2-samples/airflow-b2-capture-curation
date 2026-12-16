@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import date
@@ -194,13 +195,38 @@ def cmd_logs(a) -> int:
     return 0
 
 
+_SIGNED_QUERY = re.compile(r"(https?://[^\s?]+)\?\S*")
+
+
+def _safe(text: str, limit: int = 600) -> str:
+    """Drop URL query strings (a signed URL's credential and signature) and cap the length."""
+    text = _SIGNED_QUERY.sub(r"\1?<query hidden>", str(text))
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
 def _log_line(line: str) -> str:
-    """Airflow 3 task logs are JSON lines; show time, level and message."""
+    """Airflow 3 task logs are JSON lines; show time, level and message.
+
+    For an error line, also the exception type and message from `error_detail`, and where it
+    was raised (file name, line and function of the last frame, without the local path).
+    """
     try:
         rec = json.loads(line)
-        return "%s %-7s %s" % (rec.get("timestamp", "")[11:19], rec.get("level", ""), rec.get("event", ""))
+        out = "%s %-7s %s" % (rec.get("timestamp", "")[11:19], rec.get("level", ""), rec.get("event", ""))
     except (ValueError, AttributeError):
         return line
+    details = rec.get("error_detail") if str(rec.get("level", "")).lower() in ("error", "critical") else None
+    for i, exc in enumerate(details if isinstance(details, list) else []):
+        if not isinstance(exc, dict):
+            continue
+        out += "\n    %s%s: %s" % ("caused by " if i else "", exc.get("exc_type", "Exception"),
+                                    _safe(exc.get("exc_value", "")))
+        frames = exc.get("frames") or []
+        if frames and isinstance(frames[-1], dict):
+            f = frames[-1]
+            out += "\n      at %s:%s in %s" % (str(f.get("filename", "")).rsplit("/", 1)[-1], f.get("lineno", "?"),
+                                              f.get("name", "?"))
+    return out
 
 
 def cmd_cleanup(a) -> int:
