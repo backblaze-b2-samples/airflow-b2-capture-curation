@@ -13,6 +13,8 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - curation-state:/work/.local
+      # The committed example captures, for `upload examples/captures` inside the container.
+      - ./examples:/work/examples:ro
 
 volumes:
   curation-state:
