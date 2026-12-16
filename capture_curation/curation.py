@@ -242,6 +242,14 @@ def publish(store: Store, prefix: str, dataset: str, results: list[dict], checke
     """
     results = [r for r in results if r]
     parent = latest_manifest(store, prefix, dataset)
+    # A retried publish (for example after its worker was killed once the manifest was already
+    # written) must not release the same captures again under a new version.
+    released = {e["id"] for e in parent.get("episodes", [])} if parent else set()
+    again = [r["id"] for r in results if r["id"] in released]
+    if again:
+        log("publish: %d capture(s) of this run are already in release v%d; not released again"
+            % (len(again), parent["version"]))
+        results = [r for r in results if r["id"] not in released]
     if not results:
         log("publish: nothing new to release; the latest release stays v%d" % (parent["version"] if parent else 0))
         return {"published": False, "version": parent["version"] if parent else 0,

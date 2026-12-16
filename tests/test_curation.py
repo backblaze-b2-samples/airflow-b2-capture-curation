@@ -115,6 +115,20 @@ def test_interrupted_publish_leaves_no_release(store, batch):
     assert manifest(store, 2)["parent"] is None
 
 
+def test_retried_publish_does_not_release_twice(store, batch):
+    load(store, batch, {"2026-01-15"})
+    opts = Options()
+    found = curation.discover(store, P, DS, log=lambda m: None)
+    checked = curation.validate(store, P, found, opts, "run-r", log=lambda m: None)
+    results = [curation.transform(store, P, ep, opts, "run-r", log=lambda m: None) for ep in checked["valid"]]
+    first = curation.publish(store, P, DS, results, checked, opts, "run-r", TOOLS, keep_staging=True,
+                             log=lambda m: None)
+    retry = curation.publish(store, P, DS, results, checked, opts, "run-r", TOOLS, keep_staging=True,
+                             log=lambda m: None)
+    assert first["version"] == 1 and retry["published"] is False and retry["version"] == 1
+    assert curation.versions(store, P, DS) == [1]
+
+
 def test_missing_pair_waits_then_quarantines(store, batch):
     src = batch / "site-a" / "2026-01-16" / "ep-0011.mcap"
     store.upload(P + "raw/site-a/2026-01-16/ep-0011.mcap", src)
