@@ -97,8 +97,9 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
   manifest's `filtered`, not quarantined.
 - Each manifest lists every episode released so far; new files go into the new version's
   folder and earlier files are referenced where they are. A version folder without
-  `manifest.json` (an interrupted publish) is never a release; the next run publishes the next
-  number.
+  `manifest.json` (an interrupted publish) is never a release; the next attempt publishes the
+  next number. When Airflow itself is killed, the restarted scheduler retries the interrupted
+  task once Airflow's task heartbeat times out (about 5 minutes in this test).
 - Objects are copied with single-request `CopyObject`, so each file must be under 5 GB.
 - Airflow standalone with SQLite and the Docker Compose file are for local evaluation, not a
   production Airflow deployment.
