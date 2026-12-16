@@ -81,3 +81,69 @@ def test_failed_run_without_task_states_still_points_at_logs(tmp_path, monkeypat
     with pytest.raises(runner.AirflowError) as e:
         af.wait(run_id="manual__1")
     assert "b2-capture-curation logs --prefix team/root/ --task <task>" in str(e.value)
+
+
+@pytest.mark.parametrize("conf,topics,expected", [
+    (None, None, {}),
+    ('{"sample_hz": 5, "video_width": 640}', None, {"sample_hz": 5, "video_width": 640}),
+    (None, "/camera, /imu.plot,/pose-vio", {"topics": ["/camera", "/imu.plot", "/pose-vio"]}),
+    ('{"sample_hz": 5}', "/camera", {"sample_hz": 5, "topics": ["/camera"]}),
+])
+def test_run_conf_parsing(conf, topics, expected):
+    assert cli.run_conf(conf, topics) == expected
+
+
+@pytest.mark.parametrize("conf,topics,fragment", [
+    ("{not json", None, "--conf is not valid JSON"),
+    ('["/imu"]', None, "--conf must be a JSON object"),
+    ('{"topics": ["/a"]}', "/b", "topics in both --conf and --topics"),
+    (None, " , ", "--topics needs at least one topic"),
+])
+def test_run_conf_rejects_bad_input(conf, topics, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        cli.run_conf(conf, topics)
+
+
+def _no_airflow(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for k, v in FAKE.items():
+        monkeypatch.setenv(k, v)
+
+    def boom(*a, **kw):
+        raise AssertionError("Airflow must not start for a usage error")
+    monkeypatch.setattr(cli, "run_once", boom)
+
+
+@pytest.mark.parametrize("extra", [["--conf", '{"sample_hz": 5}'], ["--topics", "/camera"]])
+def test_scheduled_run_with_conf_is_a_usage_error(monkeypatch, tmp_path, capsys, extra):
+    _no_airflow(monkeypatch, tmp_path)
+    assert cli.main(["run", "--prefix", "p/", "--scheduled", *extra]) == 2
+    assert "scheduled runs take no conf" in capsys.readouterr().err
+
+
+def test_invalid_conf_exits_2_before_starting_airflow(monkeypatch, tmp_path, capsys):
+    _no_airflow(monkeypatch, tmp_path)
+    assert cli.main(["run", "--prefix", "p/", "--conf", "{bad"]) == 2
+    assert "--conf is not valid JSON" in capsys.readouterr().err
+
+
+def test_run_passes_conf_to_the_trigger(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for k, v in FAKE.items():
+        monkeypatch.setenv(k, v)
+    seen = {}
+    monkeypatch.setattr(runner.Airflow, "runs", lambda self: [])
+    monkeypatch.setattr(runner.Airflow, "start", lambda self: None)
+    monkeypatch.setattr(runner.Airflow, "stop", lambda self: None)
+    monkeypatch.setattr(runner.Airflow, "pause", lambda self: None)
+    monkeypatch.setattr(runner.Airflow, "wait", lambda self, **kw: {"run_id": kw["run_id"], "state": "success"})
+
+    def cli_(self, *args, **kw):
+        seen["args"] = args
+        return subprocess.CompletedProcess(args, 0, "", "")
+    monkeypatch.setattr(runner.Airflow, "cli", cli_)
+    monkeypatch.setattr(cli, "print_summary", lambda *a, **kw: 0)
+    assert cli.main(["run", "--prefix", "p/", "--conf", '{"sample_hz": 5}', "--topics", "/camera,/imu"]) == 0
+    args = seen["args"]
+    assert args[:3] == ("dags", "trigger", "capture_curation")
+    assert json.loads(args[args.index("--conf") + 1]) == {"sample_hz": 5, "topics": ["/camera", "/imu"]}

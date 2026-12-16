@@ -88,7 +88,28 @@ def cmd_airflow(a) -> int:
     return af.exec(args)
 
 
-def run_once(s: config.Settings, prefix: str, *, scheduled: bool, port: int | None) -> dict:
+def run_conf(conf: str | None, topics: str | None) -> dict:
+    """The DAG run conf from --conf (a JSON object) and --topics (comma-separated channel names)."""
+    out: dict = {}
+    if conf is not None:
+        try:
+            out = json.loads(conf)
+        except ValueError as e:
+            raise ValueError("--conf is not valid JSON (%s); for example: --conf '{\"sample_hz\": 5}'" % e.msg)
+        if not isinstance(out, dict):
+            raise ValueError("--conf must be a JSON object of DAG params, for example: --conf '{\"sample_hz\": 5}'")
+    if topics is not None:
+        if "topics" in out:
+            raise ValueError("topics in both --conf and --topics: give them in one place")
+        names = [t.strip() for t in topics.split(",") if t.strip()]
+        if not names:
+            raise ValueError("--topics needs at least one topic, for example: --topics /camera,/imu")
+        out["topics"] = names
+    return out
+
+
+def run_once(s: config.Settings, prefix: str, *, scheduled: bool, port: int | None,
+             conf: dict | None = None) -> dict:
     af = runner.Airflow(s, prefix, schedule="@hourly" if scheduled else "none", port=port)
     before = {r.get("run_id") for r in af.runs()}
     if scheduled and any(str(r).startswith("scheduled__") for r in before):
@@ -100,7 +121,7 @@ def run_once(s: config.Settings, prefix: str, *, scheduled: bool, port: int | No
             say("Waiting for the scheduled run that starts when the DAG is unpaused.")
             run = af.wait(scheduled=True, after=before)
         else:
-            rid = af.trigger()
+            rid = af.trigger(conf)
             say("Triggered run %s through the Airflow CLI." % rid)
             run = af.wait(run_id=rid)
         af.pause()
@@ -144,9 +165,15 @@ def cmd_summary(a) -> int:
 
 
 def cmd_run(a) -> int:
+    conf = run_conf(a.conf, a.topics)
+    if a.scheduled and (a.conf is not None or a.topics is not None):
+        raise ValueError("--conf and --topics need a triggered run: scheduled runs take no conf, so run "
+                         "without --scheduled")
     s = _settings()
     prefix = config.normalize_prefix(a.prefix)
-    run = run_once(s, prefix, scheduled=a.scheduled, port=a.port)
+    if conf:
+        say("DAG run conf: %s" % json.dumps(conf, sort_keys=True))
+    run = run_once(s, prefix, scheduled=a.scheduled, port=a.port, conf=conf)
     print("Run %s finished: %s" % (run["run_id"], run.get("state")))
     return print_summary(s, prefix, a.dataset, verify=False)
 
@@ -312,6 +339,12 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--scheduled", action="store_true",
                    help="wait for the scheduled run instead of triggering one (first run per prefix only)")
     r.add_argument("--dataset", default=DEFAULT_DATASET)
+    r.add_argument("--conf", metavar="JSON",
+                   help="DAG params for this run as a JSON object, for example '{\"sample_hz\": 5}' "
+                        "(not with --scheduled)")
+    r.add_argument("--topics", metavar="A,B,C",
+                   help="MCAP channels a capture must have and the curated log keeps, comma-separated; "
+                        "sets the topics param (not with --scheduled)")
     r.add_argument("--port", type=int)
     r.set_defaults(fn=cmd_run)
 

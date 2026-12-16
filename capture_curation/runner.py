@@ -144,10 +144,11 @@ class Airflow:
     def pause(self) -> None:
         self.cli("dags", "pause", DAG_ID, check=False)
 
-    def trigger(self) -> str:
-        """Start a run through the Airflow CLI; returns its run id."""
+    def trigger(self, conf: dict | None = None) -> str:
+        """Start a run through the Airflow CLI, with DAG params in `conf`; returns its run id."""
         rid = "manual__" + datetime.now(timezone.utc).isoformat()
-        self.cli("dags", "trigger", DAG_ID, "--run-id", rid)
+        extra = ("--conf", json.dumps(conf)) if conf else ()
+        self.cli("dags", "trigger", DAG_ID, "--run-id", rid, *extra)
         return rid
 
     def failed_tasks(self, run_id: str) -> list[str]:
