@@ -95,8 +95,8 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
   `min_duration_s` 2. Set them for your own data with `run --topics` and `run --conf`, in the
   Airflow UI or in the DAG file. Captures without the listed topics or shorter than
   `min_duration_s` are left out, not quarantined: the reason is only in the `validate` task
-  log, the next release's manifest lists them under `filtered`, and until a release is
-  published each cycle checks them again.
+  log, the next release's manifest lists them under `filtered`, and until then each cycle
+  checks them again.
 - Downsampling a compressed-video topic inside the MCAP (`sample_hz`) leaves that topic
   undecodable as video; `camera.mp4` is the curated video.
 - Each manifest lists every episode released so far; new files go into the new version's
@@ -125,10 +125,9 @@ Everything goes under the root prefix you pass: `raw/`, `raw/quarantine/`, `stag
 demo or `upload` wrote from this folder and everything the DAG wrote under that root.
 
 **How do I run it on my own captures?**
-Put them in a folder as `<site>/<date>/<episode>.mcap` and `.mp4`, upload it, and trigger a run
-with your recording's MCAP channel names; with the default topics a real recording is usually
-left out. [Your own recordings](docs/commands.md#your-own-recordings) shows how to find the
-channels.
+Lay them out as `<site>/<date>/<episode>.mcap` and `.mp4`, upload, and pass your MCAP channel
+names: with the default topics a real recording is usually left out. See
+[Your own recordings](docs/commands.md#your-own-recordings).
 
 ```bash
 b2-capture-curation upload my-recordings --prefix "$B2_SAMPLE_ROOT"
