@@ -117,6 +117,8 @@ b2-capture-curation logs --task discover --prefix "$B2_SAMPLE_ROOT"
 - The list has one log for `discover`, `validate` and `publish`, and one per capture for
   `transform` (`map_index=0` to `3`), under `dag_id=capture_curation/run_id=scheduled__...`.
 - The `discover` log reports 6 new captures ready and latest release v0.
+- When a task fails, `logs --task <task>` also prints the exception type and message and the
+  line that raised it, and a failed `run` names the task to pass.
 
 ## 6. Add captures and trigger the second cycle
 
@@ -138,6 +140,10 @@ b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
 - In B2, `<prefix>datasets/robot-captures/v2/` holds only `ep-0007` and `ep-0008` and its
   `manifest.json`; the manifest lists those two with `"release": "v2"` and the first four with
   `"release": "v1"` and their `v1/` keys.
+
+To change [DAG params](commands.md#dag-params) for a triggered run, `run` takes `--conf`
+with a JSON object and `--topics` with comma-separated MCAP channel names, for example
+`b2-capture-curation run --prefix "$B2_SAMPLE_ROOT" --conf '{"video_width": 640}'`.
 
 ## 7. Run once more with nothing new
 

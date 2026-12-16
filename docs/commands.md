@@ -23,10 +23,10 @@ Every command that touches B2 takes `--prefix`, the root prefix that holds `raw/
 | `b2-capture-curation generate <dir>` | Writes synthetic captures to `<dir>/<site>/<date>/`: `--episodes` good ones plus `--corrupt` (garbled MCAP) and `--incomplete` (truncated MP4); `--seconds`, `--site`, `--date`, `--seed`, `--start` |
 | `b2-capture-curation upload <dir> --prefix P` | Uploads `<dir>/<site>/<date>/*.mcap|*.mp4` to `P raw/<site>/<date>/` and records each key for `cleanup` |
 | `b2-capture-curation demo [--prefix BASE]` | Generates six captures, uploads them under `BASE demo-<UTC timestamp>/`, runs one scheduled cycle in Airflow standalone and prints the verified release |
-| `b2-capture-curation run --prefix P` | Starts Airflow standalone, triggers one DAG run through the Airflow CLI, waits for it, stops Airflow and prints the latest release; `--scheduled` waits for the first scheduled run of this prefix instead |
+| `b2-capture-curation run --prefix P` | Starts Airflow standalone, triggers one DAG run through the Airflow CLI, waits for it, stops Airflow and prints the latest release; `--conf '<json>'` sets [DAG params](#dag-params) for the run and `--topics a,b,c` sets `topics`; `--scheduled` waits for the first scheduled run of this prefix instead (it takes neither option). A failed run names the failed task and the `logs --task` command to read why |
 | `b2-capture-curation airflow --prefix P <airflow args>` | Runs any `airflow` command with this sample's configuration: `standalone` for the UI on port 8080, `dags trigger capture_curation`, `dags list-runs capture_curation`; `--schedule` sets the cron (default `@hourly`, `none` for manual runs only) |
 | `b2-capture-curation summary --prefix P` | Prints the latest release from its manifest; `--verify` downloads every file and checks size and SHA-256; `--json`; `--dataset` |
-| `b2-capture-curation logs --prefix P` | Lists the task logs in `P airflow/logs/`; `--task <id>` prints the newest log of that task |
+| `b2-capture-curation logs --prefix P` | Lists the task logs in `P airflow/logs/`; `--task <id>` prints the newest log of that task, with the exception type, message and raising line of a failed task |
 | `b2-capture-curation cleanup --prefix P` | Deletes every version of the raw captures `upload` or `demo` wrote from this folder, everything under `P raw/quarantine/`, `staging/`, `datasets/` and `airflow/logs/`, and the local Airflow state of `P`. Refuses a prefix with no local upload record |
 
 ## Make targets
@@ -44,8 +44,16 @@ Every command that touches B2 takes `--prefix`, the root prefix that holds `raw/
 
 ## DAG params
 
-Scheduled runs use these defaults; a run triggered from the UI ("Trigger DAG w/ config") or
-with `airflow dags trigger capture_curation --conf '<json>'` can change them.
+Scheduled runs use these defaults; a run triggered with `run --conf` or `run --topics`, from
+the UI ("Trigger DAG w/ config"), or with `airflow dags trigger capture_curation --conf '<json>'`
+can change them. This triggers one run that keeps three topics at 5 Hz:
+
+```bash
+b2-capture-curation run --prefix "$B2_SAMPLE_ROOT" --topics /camera,/imu.plot,/pose-vio --conf '{"sample_hz": 5}'
+```
+
+`--conf` must be a JSON object; `--topics` merges into it, and giving `topics` in both is an
+error. Both exit with 2 before Airflow starts when invalid, or with `--scheduled`.
 
 | Param | Default | Meaning |
 |---|---|---|
@@ -56,6 +64,38 @@ with `airflow dags trigger capture_curation --conf '<json>'` can change them.
 | `min_duration_s` | 2 | Shorter captures are left out |
 | `pair_timeout_minutes` | 60 | How long a capture missing its `.mcap` or `.mp4` waits before quarantine |
 | `keep_staging` | false | Keep `staging/<run-id>/` after the release instead of deleting it |
+
+## Your own recordings
+
+Lay the files out as `<dir>/<site>/<date>/<episode>.mcap` and `<episode>.mp4`, date as
+`YYYY-MM-DD`, the two files of a capture with the same name. If the camera stream is only
+inside the MCAP, extract it to MP4 first (for an H.264 stream, FFmpeg can copy it without
+re-encoding).
+
+```text
+my-recordings/
+  site-lab/2026-12-16/flight-09.mcap
+  site-lab/2026-12-16/flight-09.mp4
+```
+
+The default `topics` (`/imu`, `/odom`, `/camera/frame`) match the generated captures. A real
+recording usually names its channels differently, and a capture missing any listed topic is
+left out of the release, not quarantined: the reason appears only in the `validate` task log
+(`left out (missing topics: ...)`), and the run still succeeds with no new release. List the
+channels of a file with the [MCAP CLI](https://mcap.dev/guides/cli) (`mcap info <file>.mcap`
+prints each channel's topic, message count and encoding), then pass the ones to keep:
+
+```bash
+b2-capture-curation upload my-recordings --prefix "$B2_SAMPLE_ROOT"
+b2-capture-curation run --prefix "$B2_SAMPLE_ROOT" --topics /camera,/imu.plot,/pose-vio
+b2-capture-curation logs --task validate --prefix "$B2_SAMPLE_ROOT"
+```
+
+`sample_hz` keeps at most that many messages per second of every listed topic. For a
+compressed-video topic (for example `foxglove.CompressedVideo` with H.264), dropping messages
+drops frames the remaining ones depend on, so that topic in the curated `log.mcap` no longer
+decodes as video: use `camera.mp4` as the curated video, and leave the video topic out of
+`topics` unless you only need its timestamps.
 
 ## Docker Compose
 
