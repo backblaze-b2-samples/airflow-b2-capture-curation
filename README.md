@@ -110,6 +110,8 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
 **Does it need a GPU or a specific operating system?**
 No. It runs on CPU. It was tested on macOS on Apple Silicon (M4 Max) with Python 3.12, Airflow
 3.4.1, the Amazon provider 9.42.0 and FFmpeg 8.1.1. The Docker Compose setup uses a Debian image.
+A local validation run processed 332 one-minute captures (3.5 GB) in four scheduled cycles,
+with injected bad captures and a killed publish: [docs/validation.md](docs/validation.md).
 
 **What does it store in B2, and how do I remove it?**
 Everything goes under the root prefix you pass: `raw/`, `raw/quarantine/`, `staging/`,
@@ -130,6 +132,7 @@ The application key is limited to a prefix and the sample used another one. See
 - [docs/commands.md](docs/commands.md): every command, Docker Compose, and other ways to install.
 - [docs/setup-b2.md](docs/setup-b2.md): the bucket and keys.
 - [docs/walkthrough.md](docs/walkthrough.md): the full workflow with the committed examples.
+- [docs/validation.md](docs/validation.md): a run at volume, with the numbers per cycle.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): Airflow, boto3, MCAP and FFmpeg licenses.
 
 MIT, see [LICENSE](LICENSE).
