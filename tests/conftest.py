@@ -88,6 +88,33 @@ class FakeStore(Store):
         self.objects.pop(key, None)
 
 
+def write_big_mcap(path: Path, seconds: int = 12, frame_bytes: int = 100_000, seed: int = 3) -> None:
+    """An MCAP with /imu (100 Hz) and /camera/frame (10 Hz, incompressible payloads), no /odom.
+
+    About 12 MB, so the raw log and a curated log.mcap that keeps /camera/frame are both over
+    the 8 MB multipart threshold. Without /odom, the default topics leave it out.
+    """
+    import json
+    import random
+
+    from mcap.writer import CompressionType, Writer
+
+    rng = random.Random(seed)
+    start = 1_700_000_000_000_000_000
+    with open(path, "wb") as f:
+        w = Writer(f, compression=CompressionType.ZSTD)
+        w.start(profile="", library="airflow-b2-capture-curation large-file test")
+        imu = w.register_channel("/imu", "json", 0)
+        cam = w.register_channel("/camera/frame", "application/octet-stream", 0)
+        for i in range(seconds * 100):
+            t = start + i * 10_000_000
+            w.add_message(imu, log_time=t, publish_time=t, data=json.dumps({"az": 9.81, "i": i}).encode(),
+                          sequence=i)
+            if i % 10 == 0:
+                w.add_message(cam, log_time=t, publish_time=t, data=rng.randbytes(frame_bytes), sequence=i // 10)
+        w.finish()
+
+
 @pytest.fixture
 def store():
     return FakeStore()
