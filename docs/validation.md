@@ -40,8 +40,10 @@ sample's own client, outside the DAG; the sample's `upload` command sends one fi
 | 3 (killed during publish) | 108 | 100 | 8 (4, 4) | 0 | 1,129,956,700 | 200 (49,075,396) | v4 | 15 min 15 s |
 | 4 | 0 | 0 | 0 | 0 | 0 | none | stays v4 | 15 s |
 
-Run time is the DAG run's start to end in Airflow. Cycle 3 includes the kill and restart, and
-about 5 minutes for Airflow's task heartbeat to time out before it retried the publish task.
+Run time is the DAG run's start to end in Airflow. Cycle 3 includes the kill, the restart, and
+the wait for Airflow to notice the killed task: the scheduler re-schedules a task whose
+heartbeat stops after `[scheduler] task_instance_heartbeat_timeout`, 300 seconds by default in
+Airflow 3.4.1. The retried publish wrote the v4 manifest 9 min 7 s after the kill.
 
 ## Interrupted publish
 
@@ -82,10 +84,24 @@ b2-capture-curation generate captures/day1 --episodes 50 --corrupt 2 --incomplet
 b2-capture-curation upload captures/day1 --prefix "$B2_SAMPLE_ROOT"
 ```
 
-Run Airflow with a 5-minute schedule; the first scheduled run starts when the DAG is unpaused
-in the UI or with `dags unpause capture_curation`. Upload the next day while a cycle runs, and
-check each release with `b2-capture-curation summary --verify --prefix "$B2_SAMPLE_ROOT"`.
+This runs Airflow with a 5-minute schedule. `standalone` keeps running in this terminal until
+Ctrl+C:
 
 ```bash
 b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" --schedule "*/5 * * * *" standalone
+```
+
+The DAG starts paused. From a second terminal in the same folder, with `B2_SAMPLE_ROOT`
+exported, this unpauses it, and the first scheduled run starts at once. Airflow prints the
+previous `is_paused` value (`True`); `dags list` in place of `dags unpause capture_curation`
+shows `False` afterwards:
+
+```bash
+b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" dags unpause capture_curation
+```
+
+Upload the next day while a cycle runs, and check each release from the second terminal:
+
+```bash
+b2-capture-curation summary --verify --prefix "$B2_SAMPLE_ROOT"
 ```

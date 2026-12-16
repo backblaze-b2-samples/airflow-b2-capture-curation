@@ -88,7 +88,8 @@ docker compose exec airflow b2-capture-curation upload examples/captures --prefi
 ```
 
 The DAG starts paused. Unpausing it, here or in the UI, starts a scheduled run at once; after
-that it runs hourly:
+that it runs hourly. The command prints the previous `is_paused` value (`True`); `dags list` in
+place of `dags unpause capture_curation` shows `False` afterwards:
 
 ```bash
 docker compose exec airflow b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" dags unpause capture_curation

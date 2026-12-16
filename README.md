@@ -100,7 +100,8 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
   folder and earlier files are referenced where they are. A version folder without
   `manifest.json` (an interrupted publish) is never a release; the next attempt publishes the
   next number. When Airflow itself is killed, the restarted scheduler retries the interrupted
-  task once Airflow's task heartbeat times out (about 5 minutes in this test).
+  task once its heartbeat times out (`[scheduler] task_instance_heartbeat_timeout`, 300 s by
+  default).
 - Objects are copied with single-request `CopyObject`, so each file must be under 5 GB.
 - Airflow standalone with SQLite and the Docker Compose file are for local evaluation, not a
   production Airflow deployment.
@@ -112,6 +113,8 @@ No. It runs on CPU. It was tested on macOS on Apple Silicon (M4 Max) with Python
 3.4.1, the Amazon provider 9.42.0 and FFmpeg 8.1.1. The Docker Compose setup uses a Debian image.
 A local validation run processed 332 one-minute captures (3.5 GB) in four scheduled cycles,
 with injected bad captures and a killed publish: [docs/validation.md](docs/validation.md).
+That machine has 36 GB of RAM and used a bucket in `us-east-005`; the cycles took 10 min 5 s,
+9 min 22 s, 15 min 15 s (with the kill and restart) and 15 s (nothing new).
 
 **What does it store in B2, and how do I remove it?**
 Everything goes under the root prefix you pass: `raw/`, `raw/quarantine/`, `staging/`,
