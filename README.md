@@ -52,7 +52,7 @@ environment or from a `.env` in the current directory. You also need
 The demo writes under a new `demo-<UTC timestamp>/` folder inside your root prefix, starts
 Airflow standalone on this machine (its state goes to `.local/capture-curation/` in the
 current folder), waits for the scheduled run, downloads the release to check every SHA-256,
-and stops Airflow. It took about 2 minutes here, after a first install of about 1 minute.
+and stops Airflow. It took about 90 seconds on an Apple M4 Max: 25 for Airflow to start and 47 for the run.
 
 ```bash
 uv tool install git+https://github.com/backblaze-b2-samples/airflow-b2-capture-curation
@@ -107,7 +107,7 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
 
 **Does it need a GPU or a specific operating system?**
 No. It runs on CPU. It was tested on macOS on Apple Silicon (M4 Max) with Python 3.12, Airflow
-3.4.1 and FFmpeg 8.1.1; the Docker image runs it on Linux.
+3.4.1, the Amazon provider 9.42.0 and FFmpeg 8.1.1. The Docker Compose setup uses a Debian image.
 
 **What does it store in B2, and how do I remove it?**
 Everything goes under the root prefix you pass: `raw/`, `raw/quarantine/`, `staging/`,

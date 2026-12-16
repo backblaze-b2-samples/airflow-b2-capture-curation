@@ -77,7 +77,7 @@ class Airflow:
     def start(self, timeout: int = 300) -> None:
         log_path = self.home / "standalone.log"
         self.say("Starting Airflow standalone (API server on http://localhost:%d, scheduler, DAG processor); "
-                 "the first start migrates its database and takes about a minute. Output: %s"
+                 "starting takes about 30 seconds. Output: %s"
                  % (self.port, log_path))
         logf = open(log_path, "ab")
         self.proc = subprocess.Popen([sys.executable, "-m", "airflow", "standalone"], env=self.env, stdout=logf,
