@@ -1,0 +1,30 @@
+[project]
+name = "airflow-b2-capture-curation"
+version = "0.1.0"
+description = "Airflow DAG that curates raw robot MCAP logs and camera MP4 captures in Backblaze B2 into versioned dataset releases, with quarantine, a manifest written last and task logs in B2."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+dependencies = [
+    "apache-airflow==3.4.1",
+    "apache-airflow-providers-amazon==9.42.0",
+    "boto3==1.43.117",
+    "mcap==1.7.0",
+]
+
+[project.scripts]
+b2-capture-curation = "capture_curation.cli:main"
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["capture_curation"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["b2: runs against real Backblaze B2 (skipped when B2 credentials are not set)"]

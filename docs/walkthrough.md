@@ -1,0 +1,182 @@
+# Walkthrough
+
+This runs the whole workflow from a clone, with the synthetic captures committed in
+`examples/`: a first scheduled cycle that quarantines two bad captures and publishes release
+v1, a check of the release and its task logs in B2, a second cycle triggered from the Airflow
+CLI that publishes v2, a cycle with nothing new, the Airflow UI, and cleanup.
+
+`examples/captures/site-a/2026-01-15/` holds six captures, `ep-0001` to `ep-0006`, each an
+MCAP log and an MP4 clip of 3 seconds. `ep-0005` has a garbled MCAP log and `ep-0006` an MP4 cut
+in half. `examples/captures-next/site-a/2026-01-16/` holds two more good captures, `ep-0007` and
+`ep-0008`. `make examples` regenerates both folders.
+
+## 1. Set up
+
+This installs the locked dependencies (Airflow 3.4.1 and its Amazon provider, boto3, the MCAP
+library) into `.venv`, and copies the settings template. Create the bucket and key first, fill
+in `.env`, and keep `B2_SAMPLE_ROOT` exported: [setup-b2.md](setup-b2.md).
+
+```bash
+git clone https://github.com/backblaze-b2-samples/airflow-b2-capture-curation
+cd airflow-b2-capture-curation
+make setup
+cp .env.example .env
+```
+
+**Expected:**
+
+**In the terminal:**
+
+- `make setup` ends without an error.
+- `uv run b2-capture-curation --version` prints the version.
+- `ffprobe -version` prints a version (FFmpeg is installed).
+
+**On disk:**
+
+- `.venv/` exists, and `.env` holds your bucket, region and key.
+
+If a command fails, see [If it does not work](setup-b2.md#if-it-does-not-work).
+
+## 2. Upload the first captures
+
+This uploads the twelve files of `examples/captures/` to `raw/site-a/2026-01-15/` under your
+root prefix, and records each key in `.local/capture-curation/` so that cleanup can remove
+them later.
+
+```bash
+uv run b2-capture-curation upload examples/captures --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- The terminal counts 12 of 12 files.
+- In B2, `<prefix>raw/site-a/2026-01-15/` holds `ep-0001.mcap`, `ep-0001.mp4` through
+  `ep-0006.mcap`, `ep-0006.mp4`.
+
+## 3. Run the first scheduled cycle
+
+This starts Airflow standalone for your prefix (API server and UI, scheduler, DAG processor),
+unpauses the `capture_curation` DAG, waits for the scheduled run that starts at once, then
+pauses the DAG and stops Airflow. It takes about 2 minutes, most of it Airflow starting. The
+run discovers the six captures, quarantines `ep-0005` and `ep-0006`, re-encodes the other four
+with FFmpeg, downsamples their logs with the MCAP library, and publishes release v1.
+
+```bash
+uv run b2-capture-curation run --scheduled --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+**In the terminal:**
+
+- A run whose id starts with `scheduled__` reaches `success`.
+- The summary shows release v1 with 4 episodes, 8 files, and 2 quarantined captures:
+  `ep-0005` as corrupt and `ep-0006` as incomplete.
+
+**In B2:**
+
+- `<prefix>raw/quarantine/site-a/2026-01-15/ep-0005/` and `ep-0006/` each hold a copy of the
+  capture's two files and a `quarantine.json` with the reason.
+- `<prefix>raw/site-a/2026-01-15/` still holds all twelve original files.
+- `<prefix>datasets/robot-captures/v1/` holds `episodes/site-a/2026-01-15/ep-0001/` to
+  `ep-0004/`, each with `camera.mp4` and `log.mcap`, and `manifest.json`.
+- `<prefix>staging/` is empty: the run removes its staging files after the release.
+
+## 4. Check the release
+
+This downloads every file the v1 manifest lists and compares its size and SHA-256 with the
+manifest.
+
+```bash
+uv run b2-capture-curation summary --verify --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- The last line reports 8 of 8 files matching the manifest.
+- Opening `manifest.json` from B2 shows `"version": 1`, `"parent": null`, four `episodes` with
+  their `files` and `source` keys and hashes, and the two captures under `quarantined`.
+- A curated `camera.mp4` plays as a 320-pixel-wide clip; `ffprobe` reports 10 fps.
+
+## 5. Read the task logs from B2
+
+Airflow remote logging wrote each task's log to `airflow/logs/` under your prefix, through
+the same connection as the DAG. The first command lists them; the second prints the newest
+`discover` log.
+
+```bash
+uv run b2-capture-curation logs --prefix "$B2_SAMPLE_ROOT"
+uv run b2-capture-curation logs --task discover --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- The list has one log for `discover`, `validate` and `publish`, and one per capture for
+  `transform` (`map_index=0` to `3`), under `dag_id=capture_curation/run_id=scheduled__...`.
+- The `discover` log reports 6 new captures ready and latest release v0.
+
+## 6. Add captures and trigger the second cycle
+
+This uploads the two captures of `examples/captures-next/`, then starts Airflow again and
+triggers one run through the Airflow CLI (`airflow dags trigger`). The run finds only the new
+captures, since v1's manifest lists the first four and the quarantine records cover the other
+two.
+
+```bash
+uv run b2-capture-curation upload examples/captures-next --prefix "$B2_SAMPLE_ROOT"
+uv run b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- A run whose id starts with `manual__` reaches `success`.
+- The summary shows release v2 (parent v1) with 6 episodes, 2 new in this release, and no
+  quarantined capture.
+- In B2, `<prefix>datasets/robot-captures/v2/` holds only `ep-0007` and `ep-0008` and its
+  `manifest.json`; the manifest lists those two with `"release": "v2"` and the first four with
+  `"release": "v1"` and their `v1/` keys.
+
+## 7. Run once more with nothing new
+
+```bash
+uv run b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- The run reaches `success`, and the summary still shows release v2.
+- No `<prefix>datasets/robot-captures/v3/` appears.
+
+## 8. Trigger from the Airflow UI (optional)
+
+This starts Airflow standalone in the foreground with the UI. Sign in as `admin` with the
+password from the file the first line names, open the `capture_curation` DAG and click
+Trigger. Stop Airflow with Ctrl+C.
+
+```bash
+uv run b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" standalone
+```
+
+**Expected:**
+
+- The UI at the printed `http://localhost:<port>` lists `capture_curation` with tasks
+  `discover`, `validate`, `transform` and `publish`.
+- A triggered run succeeds and publishes nothing new; its task logs open in the UI, read from
+  B2.
+
+## 9. Clean up
+
+This deletes every version of the fourteen files steps 2 and 6 uploaded, everything the DAG
+wrote under your prefix (quarantine, staging, releases, task logs), and the local Airflow state
+for the prefix. It refuses a prefix that this folder never uploaded to.
+
+```bash
+uv run b2-capture-curation cleanup --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- The terminal reports the number of object versions deleted.
+- In B2, nothing is left under `<prefix>`.
+- `.local/capture-curation/airflow/` no longer has a folder for the prefix, so step 3 works
+  again from the start.

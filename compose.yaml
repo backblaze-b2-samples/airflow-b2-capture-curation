@@ -1,0 +1,18 @@
+# Airflow standalone (API server and UI, scheduler, DAG processor, triggerer) running the
+# capture_curation DAG against your B2 bucket. B2_* settings come from .env; the root prefix
+# from B2_SAMPLE_ROOT in your shell (see docs/setup-b2.md). UI: http://localhost:8080
+services:
+  airflow:
+    build: .
+    env_file: .env
+    environment:
+      CAPTURE_CURATION_SCHEDULE: ${CAPTURE_CURATION_SCHEDULE:-@hourly}
+    command: ["airflow", "--prefix", "${B2_SAMPLE_ROOT:?export B2_SAMPLE_ROOT first, see docs/setup-b2.md}",
+              "--port", "8080", "standalone"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - curation-state:/work/.local
+
+volumes:
+  curation-state:
