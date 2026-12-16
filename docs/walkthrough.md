@@ -155,8 +155,9 @@ b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
 This starts Airflow standalone in the foreground with the UI. Sign in as `admin` with the
 password from the file the first line names and open the `capture_curation` DAG. The
 earlier steps leave it paused, and a run triggered on a paused DAG stays queued, so unpause it
-first with the toggle next to its name: that starts a scheduled run at once, and Trigger then
-starts more. Stop Airflow with Ctrl+C; the next `run` pauses the DAG again.
+first with the toggle next to its name, then click Trigger. Unpausing also starts a scheduled
+run at once when none has run in the current hour; step 3's run usually already covers it.
+Stop Airflow with Ctrl+C; the next `run` pauses the DAG again.
 
 ```bash
 b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" standalone
@@ -166,7 +167,7 @@ b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" standalone
 
 - The UI at the printed `http://localhost:<port>` lists `capture_curation` with tasks
   `discover`, `validate`, `transform` and `publish`.
-- The scheduled run that unpausing starts, and each triggered run, succeeds and publishes
+- The triggered run, and a scheduled run if unpausing started one, succeeds and publishes
   nothing new; its task logs open in the UI, read from B2.
 
 ## 9. Clean up
