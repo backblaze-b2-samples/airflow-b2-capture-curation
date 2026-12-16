@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import captures
 from .store import Store
-from .transform import Options, downsample_mcap, select, sha256_file, transcode_video
+from .transform import Options, downsample_mcap, file_digests, select, sha256_file, transcode_video
 
 MANIFEST = "manifest.json"
 QUARANTINE_RECORD = "quarantine.json"
@@ -147,14 +147,39 @@ def discover(store: Store, prefix: str, dataset: str, *, pair_timeout_minutes: f
 # ---------------------------------------------------------------- validate and quarantine
 
 
+def _etag(head: dict | None) -> str:
+    return (head or {}).get("ETag", "").strip('"')
+
+
+def check_copy(store: Store, dest: str, size: int, md5: str | None, prefix: str) -> None:
+    """Fail unless the object at dest has this size and, when the MD5 is known, this content.
+
+    A single-request CopyObject writes an object whose ETag is the MD5 of its content, whatever
+    the source's ETag was: the source may be a multipart upload ("<hex>-<parts>"), so the copy is
+    compared with the MD5 of the bytes, never with the source's ETag.
+    """
+    head = store.head(dest)
+    if not head or head["ContentLength"] != size or (md5 and _etag(head) != md5):
+        raise RuntimeError("copy check failed for %s: size or content (MD5 ETag) differs from its source"
+                           % _rel(prefix, dest))
+
+
 def quarantine(store: Store, prefix: str, ep: dict, status: str, reason: str, run_id: str,
-               hashes: dict | None = None) -> None:
-    """Copy the capture's files under raw/quarantine/, then write its record. Raw stays as is."""
+               hashes: dict | None = None, md5s: dict | None = None) -> None:
+    """Copy the capture's files under raw/quarantine/, check each copy, then write its record.
+
+    Raw stays as is. Each copy must match the source's size and MD5: the MD5 computed when the
+    capture was downloaded, else the source's ETag when it is single-part (a multipart ETag is
+    not an MD5, so a capture never downloaded and uploaded multipart is checked by size).
+    """
     qdir = "%sraw/quarantine/%s/" % (prefix, ep["id"])
     files = []
     for ext, f in sorted(ep["files"].items()):
         dest = qdir + f["key"].rsplit("/", 1)[1]
         store.copy(dest, prefix + f["key"])
+        src_etag = f.get("etag", "")
+        md5 = (md5s or {}).get(ext) or (src_etag if src_etag and "-" not in src_etag else None)
+        check_copy(store, dest, f["size"], md5, prefix)
         files.append({"source": f["key"], "copy": _rel(prefix, dest), "size": f["size"],
                       "sha256": (hashes or {}).get(ext)})
     record = {"id": ep["id"], "status": status, "reason": reason, "run_id": run_id,
@@ -174,13 +199,15 @@ def validate(store: Store, prefix: str, found: dict, opts: Options, run_id: str,
         with tempfile.TemporaryDirectory(prefix="curation-") as tmp:
             paths = {ext: store.download(prefix + f["key"], Path(tmp) / ("capture" + ext))
                      for ext, f in ep["files"].items()}
-            hashes = {ext: sha256_file(p) for ext, p in paths.items()}
+            digests = {ext: file_digests(p) for ext, p in paths.items()}
+            hashes = {ext: d[0] for ext, d in digests.items()}
+            md5s = {ext: d[1] for ext, d in digests.items()}
             mc, mp = captures.check_mcap(paths[".mcap"]), captures.check_mp4(paths[".mp4"])
         problems = [c for c in (mc, mp) if not c.ok]
         if problems:
             status = "corrupt" if any(c.status == "corrupt" for c in problems) else "incomplete"
             reason = "; ".join(c.reason for c in problems)
-            quarantine(store, prefix, ep, status, reason, run_id, hashes)
+            quarantine(store, prefix, ep, status, reason, run_id, hashes, md5s)
             bad.append({"id": ep["id"], "status": status, "reason": reason})
             log("validate %d/%d: %s quarantined (%s: %s)" % (n, len(ready), ep["id"], status, reason))
             continue
@@ -216,8 +243,9 @@ def transform(store: Store, prefix: str, ep: dict, opts: Options, run_id: str, *
         for name, path, ctype in (("camera.mp4", out_mp4, "video/mp4"), ("log.mcap", out_mcap, "application/octet-stream")):
             key = sdir + name
             store.upload(key, path, ctype)
+            sha, md5 = file_digests(path)
             files.append({"name": name, "staging": _rel(prefix, key), "size": path.stat().st_size,
-                          "sha256": sha256_file(path)})
+                          "sha256": sha, "md5": md5})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     log("transform: %s -> %s (%s, %d messages kept)" % (ep["id"], _rel(prefix, sdir), ", ".join(
@@ -264,10 +292,9 @@ def publish(store: Store, prefix: str, dataset: str, results: list[dict], checke
         for f in r["files"]:
             dest = "%sepisodes/%s/%s" % (base, r["id"], f["name"])
             store.copy(dest, prefix + f["staging"])
-            src_head, dst_head = store.head(prefix + f["staging"]), store.head(dest)
-            if not dst_head or dst_head["ContentLength"] != f["size"] or \
-                    dst_head.get("ETag") != (src_head or {}).get("ETag"):
-                raise RuntimeError("copy check failed for %s: size or ETag differs from staging" % _rel(prefix, dest))
+            # The MD5 transform computed from the bytes it uploaded; the staging ETag is not used
+            # because it is not an MD5 when the staged object was uploaded multipart.
+            check_copy(store, dest, f["size"], f["md5"], prefix)
             files.append({"key": _rel(prefix, dest), "size": f["size"], "sha256": f["sha256"]})
             done += 1
             if _after_copy:

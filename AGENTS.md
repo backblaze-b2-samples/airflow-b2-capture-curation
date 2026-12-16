@@ -62,10 +62,16 @@ standalone and inspects releases, logs and cleanup.
 
 ## Conventions
 
-- Raw captures are never changed or removed by the DAG: quarantine copies them. The manifest
-  is written after every release file is copied and checked (size and ETag); a `v<n>/` without
+- Raw captures are never changed or removed by the DAG: quarantine copies them, checks each
+  copy, then writes its record. The manifest is written after every release file is copied and
+  checked (size, and an ETag equal to the MD5 `transform` computed); a `v<n>/` without
   `manifest.json` is not a release, and the next run takes the next number. Keep both
-  properties; `tests/test_curation.py` checks them.
+  properties; `tests/test_curation.py` and `tests/test_large_files.py` check them.
+- Copies are never checked against their source's ETag: a multipart upload (boto3
+  `upload_file` and `S3Hook.load_file` above 8 MB, or a robot's own uploader) has an ETag
+  `<hex>-<parts>` that is not an MD5, while a CopyObject result's ETag is the MD5 of the
+  content. Staging uploads are one PutObject through the hook's client (up to 5 GB), never
+  `load_file`. The test `FakeStore` emulates multipart ETags.
 - Credentials, bucket names, account and bucket ids, tokens and signed URLs never reach output,
   logs or commits. The Airflow environment holds the key only in `AIRFLOW_CONN_B2_DEFAULT`;
   never print it. `.env` and `.local/` stay gitignored.
