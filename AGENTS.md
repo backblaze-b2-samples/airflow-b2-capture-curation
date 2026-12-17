@@ -89,7 +89,8 @@ cleanup. Synthetic captures (`generate`) are only for load tests.
   4 Airflow, 5 FFmpeg). An error or interrupted run leaves the sample usable.
 - Keys read from the bucket are parsed against the layout (`curation.parse_raw`) before they
   become local paths or new keys; unrecognized keys are ignored.
-- `examples/` holds only its `.gitignore`: the example captures are fetched, never committed.
+- `examples/` holds only its `.gitignore` and `fetch.sh` (which runs `b2-capture-curation
+  examples`): the example captures are fetched, never committed.
   Their source is pinned by revision, size and SHA-256 in `examples.SOURCE`; the default DAG
   `topics` are channels of that recording, and `generate` uses the same names.
 - Library safety defaults for untrusted input stay on: MCAP is read with CRC validation, and

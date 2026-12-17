@@ -16,7 +16,7 @@ camera stream. `examples/captures/site-a/2026-01-15/` holds `ep-0001` to `ep-000
 `ep-0005` has a log whose first chunk fails its CRC check and `ep-0006` an MP4 cut in half.
 `examples/captures-next/site-a/2026-01-16/` holds two more good captures, `ep-0007` and
 `ep-0008`. The files are not committed; the command writes them, and does nothing when they are
-already in place.
+already in place. `examples/fetch.sh` runs the same command for this folder.
 
 ## 1. Set up
 
