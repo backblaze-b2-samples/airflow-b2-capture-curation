@@ -29,11 +29,10 @@ ui: _need-prefix
 cleanup: _need-prefix
 	$(CLI) cleanup --prefix "$(PREFIX)"
 
-# Regenerates the committed example captures (synthetic, about 3 MB).
+# Downloads the example recording (87 MB, once) and writes the eight example captures to
+# examples/captures/ and examples/captures-next/ (gitignored).
 examples:
-	rm -rf examples/captures examples/captures-next
-	$(CLI) generate examples/captures --episodes 4 --corrupt 1 --incomplete 1 --seconds 3 --date 2026-01-15
-	$(CLI) generate examples/captures-next --episodes 2 --corrupt 0 --incomplete 0 --seconds 3 --date 2026-01-16 --start 6
+	$(CLI) examples examples
 
 _need-prefix:
 	@test -n "$(PREFIX)" || { echo 'Set PREFIX, for example: make cleanup PREFIX="$$B2_SAMPLE_ROOT"' >&2; exit 2; }

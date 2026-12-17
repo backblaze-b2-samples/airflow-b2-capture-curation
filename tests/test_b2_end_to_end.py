@@ -163,7 +163,7 @@ def test_large_files_end_to_end(tmp_path):
     af = runner.Airflow(s, prefix, schedule="none")
     try:
         af.start()
-        # Without /odom the default topics would leave big-0001 out: it is released only if the
+        # big-0001 has none of the default topics, so a default run would leave it out: it is released only if the
         # conf reaches the DAG.
         run = af.wait(run_id=af.trigger({"topics": ["/imu", "/camera/frame"]}))
         note("run %s: %s" % (run["run_id"], run["state"]))

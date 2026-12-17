@@ -34,5 +34,24 @@ GPL terms. Without libx264, the sample encodes MPEG-4 Part 2 with FFmpeg's built
 
 ## Data
 
-The captures in `examples/` and those the `generate` command writes are synthetic and
-produced by this sample (see `ASSETS.md`). No third-party dataset or model is used.
+The example captures are not in this repository. `b2-capture-curation examples` downloads one
+flight, `data/flight-09p-lemniscate/episode.fo.mcap` at revision
+`cf5751f3693331301d42ea025dfb7d16ed5195ec`, of the dataset
+[Voxel51/TII-RATM-Drone-Racing](https://huggingface.co/datasets/Voxel51/TII-RATM-Drone-Racing)
+on Hugging Face, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- Source: the [TII-RATM](https://github.com/tii-racing/tii-ratm-dataset) drone racing
+  dataset, as published with OpenVINS odometry in
+  [alvgaona/tii-ratm-rosbag2](https://huggingface.co/datasets/alvgaona/tii-ratm-rosbag2),
+  CC BY 4.0.
+- Conversion to MCAP: Voxel51, CC BY 4.0. Its dataset card lists its changes (MCAP format,
+  H.264 video, odometry aligned to the motion capture frame).
+- Changes made by this sample's `examples` command: the stretch of the flight in which the
+  camera records is cut into eight consecutive episodes of equal length; each episode's camera
+  stream is re-encoded to an MP4 clip with FFmpeg; the copy of episode `ep-0005`'s log has one
+  byte of a stored CRC altered and the copy of `ep-0006`'s clip is cut in half, to exercise the
+  quarantine.
+
+The captures that the `generate` command writes for load tests are synthetic and produced by
+this sample (FFmpeg test patterns and generated JSON logs).

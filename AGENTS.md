@@ -7,14 +7,17 @@ Canonical instructions for AI coding agents and people working on
 
 A worker: an Apache Airflow 3 DAG (`capture_curation`) that curates raw robot captures (MCAP
 log + MP4 clip pairs) in Backblaze B2 into versioned dataset releases, plus a CLI,
-`b2-capture-curation`, that generates synthetic captures, uploads them, runs Airflow
-standalone and inspects releases, logs and cleanup.
+`b2-capture-curation`, that writes the example captures (real episodes cut from a pinned public
+drone flight), uploads captures, runs Airflow standalone and inspects releases, logs and
+cleanup. Synthetic captures (`generate`) are only for load tests.
 
 - Entrypoints: `capture_curation/dags/capture_curation.py` (the DAG: TaskFlow tasks
   `discover` -> `validate` -> `transform` (mapped per capture) -> `publish`, no custom
   operators); `capture_curation/cli.py` (`main`); `compose.yaml` + `Dockerfile`.
 - Modules: `curation.py` (the work behind each task, over a `Store`), `store.py` (`Store` on
-  boto3, `HookStore` on `S3Hook`), `captures.py` (generator, MCAP and MP4 validation),
+  boto3, `HookStore` on `S3Hook`), `captures.py` (synthetic generator, MCAP and MP4
+  validation), `examples.py` (download of the pinned recording with its SHA-256, split into
+  the eight example episodes),
   `transform.py` (FFmpeg transcode, MCAP downsampling, filters, `Options`), `config.py`
   (settings, endpoint, boto3 client, Airflow connection and environment), `runner.py`
   (Airflow standalone start, trigger, wait, stop), `ledger.py` (uploaded keys for cleanup).
@@ -28,6 +31,7 @@ standalone and inspects releases, logs and cleanup.
 | Purpose | Command | Needs B2 credentials |
 |---|---|---|
 | Setup | `make setup` | No |
+| Example captures (downloads 87 MB once, gitignored) | `make examples` | No |
 | Offline tests | `make unit` | No |
 | Offline and real-B2 end-to-end tests | `make test` (optional `TEST_PREFIX`, `TEST_PREFIX_LARGE`, `KEEP_TEST_OBJECTS=1`) | Yes, for the end-to-end tests |
 | Demo against real B2 | `make demo PREFIX="$B2_SAMPLE_ROOT"` | Yes |
@@ -81,9 +85,13 @@ standalone and inspects releases, logs and cleanup.
   over 10 seconds (what it does, size or duration if known); show n of N, bytes or percent
   when the total is known; progress goes to stderr and animates only on a terminal.
 - Missing prerequisites, invalid configuration and external failures give short, actionable,
-  secret-safe errors with distinct exit codes (2 configuration, 3 B2, 4 Airflow, 5 FFmpeg). An
-  error or interrupted run leaves the sample usable.
+  secret-safe errors with distinct exit codes (2 configuration, 3 B2 or the examples download,
+  4 Airflow, 5 FFmpeg). An error or interrupted run leaves the sample usable.
 - Keys read from the bucket are parsed against the layout (`curation.parse_raw`) before they
   become local paths or new keys; unrecognized keys are ignored.
+- `examples/` holds only its `.gitignore` and `fetch.sh` (which runs `b2-capture-curation
+  examples`): the example captures are fetched, never committed.
+  Their source is pinned by revision, size and SHA-256 in `examples.SOURCE`; the default DAG
+  `topics` are channels of that recording, and `generate` uses the same names.
 - Library safety defaults for untrusted input stay on: MCAP is read with CRC validation, and
   FFmpeg only decodes and encodes local files.

@@ -1,4 +1,4 @@
-"""Synthetic robot captures (MCAP log + MP4 camera video) and their validation.
+"""Synthetic robot captures (MCAP log + MP4 camera video) for load tests, and their validation.
 
 A capture, or episode, is a pair of files that share a name under raw/<site>/<date>/:
 `<episode>.mcap` (robot log) and `<episode>.mp4` (camera video).
@@ -23,8 +23,9 @@ EXTENSIONS = (".mcap", ".mp4")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-# Topics the generator writes, with their rates in Hz.
-TOPICS = {"/imu": 100, "/odom": 50, "/camera/frame": 30, "/diagnostics": 1}
+# Topics the generator writes, with their rates in Hz. The first three carry the names of the
+# example recording's channels (the default `topics`), with JSON stand-in payloads.
+TOPICS = {"/imu.plot": 100, "/pose-vio": 50, "/camera": 30, "/diagnostics": 1}
 _SCHEMA = json.dumps({"type": "object"}).encode()
 
 
@@ -59,7 +60,7 @@ class Generated:
 
 
 def write_mcap(path: Path, seconds: float, seed: int, start_ns: int = 1_700_000_000_000_000_000) -> None:
-    """A JSON-encoded MCAP log with IMU, odometry, frame index and diagnostics topics."""
+    """A JSON-encoded MCAP log with IMU, pose, frame index and diagnostics topics."""
     rng = random.Random(seed)
     with open(path, "wb") as f:
         w = Writer(f, compression=CompressionType.ZSTD)
@@ -73,15 +74,15 @@ def write_mcap(path: Path, seconds: float, seed: int, start_ns: int = 1_700_000_
         events.sort()
         x = y = yaw = 0.0
         for t, topic, i in events:
-            if topic == "/imu":
+            if topic == "/imu.plot":
                 msg = {"ax": rng.gauss(0, 0.1), "ay": rng.gauss(0, 0.1), "az": 9.81 + rng.gauss(0, 0.05),
                        "gz": rng.gauss(0, 0.02)}
-            elif topic == "/odom":
+            elif topic == "/pose-vio":
                 yaw += rng.gauss(0, 0.01)
                 x += 0.02 * math.cos(yaw)
                 y += 0.02 * math.sin(yaw)
                 msg = {"x": round(x, 4), "y": round(y, 4), "yaw": round(yaw, 4)}
-            elif topic == "/camera/frame":
+            elif topic == "/camera":
                 msg = {"frame": i}
             else:
                 msg = {"battery": round(1.0 - i * 0.001, 3), "ok": True}
