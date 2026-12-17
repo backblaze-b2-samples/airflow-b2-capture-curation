@@ -1,5 +1,6 @@
 """Endpoint, settings and the user agent on every storage client (no network, fake keys)."""
 import json
+from urllib.parse import urlparse
 
 import pytest
 
@@ -7,6 +8,7 @@ from capture_curation import config
 
 FAKE = {"B2_APPLICATION_KEY_ID": "fake-key-id", "B2_APPLICATION_KEY": "fake-secret-value",
         "B2_BUCKET_NAME": "example-bucket", "B2_REGION": "xx-test-001"}
+B2_HOST = "s3.xx-test-001.backblazeb2.com"
 
 
 class Sent(Exception):
@@ -57,7 +59,7 @@ def test_prefix_is_normalized_and_checked():
 def test_cli_client_sends_user_agent():
     ua, url = _user_agent_of(config.s3_client(config.settings(FAKE)))
     assert config.USER_AGENT_EXTRA in ua
-    assert url.startswith("https://") and "s3.xx-test-001.backblazeb2.com" in url
+    assert urlparse(url).scheme == "https" and urlparse(url).hostname == B2_HOST
 
 
 @pytest.fixture
@@ -82,7 +84,7 @@ def test_s3hook_client_sends_user_agent(airflow_conn):
 
     ua, url = _user_agent_of(S3Hook(aws_conn_id=config.CONN_ID).get_conn())
     assert config.USER_AGENT_EXTRA in ua
-    assert "s3.xx-test-001.backblazeb2.com" in url
+    assert urlparse(url).hostname == B2_HOST
 
 
 def test_remote_logging_client_sends_user_agent(airflow_conn):
@@ -92,4 +94,4 @@ def test_remote_logging_client_sends_user_agent(airflow_conn):
     assert io.remote_base == "s3://example-bucket/demo/run-1/airflow/logs"
     ua, url = _user_agent_of(io.hook.get_conn())
     assert config.USER_AGENT_EXTRA in ua
-    assert "s3.xx-test-001.backblazeb2.com" in url
+    assert urlparse(url).hostname == B2_HOST
