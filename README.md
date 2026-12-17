@@ -9,27 +9,27 @@ or removed. It stores captures, releases and Airflow task logs in [Backblaze B2 
 
 ## Example output
 
-`b2-capture-curation demo` generates six synthetic captures (four good, one with a garbled
-MCAP log, one with a truncated MP4), uploads them, lets Airflow run one scheduled cycle and
-prints the release. Output similar to (illustrative):
+`b2-capture-curation demo` uploads six captures cut from a real drone flight
+([TII-RATM](THIRD_PARTY_NOTICES.md#data), CC BY 4.0): four good, one with a log failing its CRC
+check, one with a truncated MP4. After one scheduled Airflow cycle it prints the release:
 
 ```text
 Release v1 of robot-captures (parent none), written <time> by run scheduled__<time>
   manifest:   <prefix>datasets/robot-captures/v1/manifest.json
   episodes:   4 (4 new in this release), 8 files
   quarantined in this run: 2, left out by filters: 0
-    site-a/<date>/ep-0005 -> raw/quarantine/site-a/<date>/ep-0005/ (corrupt: MCAP log is not readable: ...)
-    site-a/<date>/ep-0006 -> raw/quarantine/site-a/<date>/ep-0006/ (incomplete: MP4 has no 'moov' index (truncated))
+    site-a/2026-01-15/ep-0005 -> raw/quarantine/site-a/2026-01-15/ep-0005/ (corrupt: MCAP log is not readable: CRCValidationError)
+    site-a/2026-01-15/ep-0006 -> raw/quarantine/site-a/2026-01-15/ep-0006/ (incomplete: MP4 has no 'moov' index (truncated))
   verified:   8 of 8 files match the manifest's size and SHA-256
 ```
 
 In B2, under the demo's root prefix:
 
-- `raw/site-a/<date>/ep-000N.mcap|.mp4`: the six captures, byte for byte as uploaded.
-- `raw/quarantine/site-a/<date>/ep-0005/` and `ep-0006/`: copies of the bad captures and a
+- `raw/site-a/2026-01-15/ep-000N.mcap|.mp4`: the six 11.7 s captures, byte for byte as uploaded.
+- `raw/quarantine/site-a/2026-01-15/ep-0005/` and `ep-0006/`: copies of the bad captures and a
   `quarantine.json` with the reason.
 - `datasets/robot-captures/v1/episodes/.../camera.mp4` (320 px wide, 10 fps, no audio) and
-  `log.mcap` (`/imu`, `/odom` and `/camera/frame` at 10 Hz), then `manifest.json` with each
+  `log.mcap` (`/camera`, `/imu.plot` and `/pose-vio` at 10 Hz), then `manifest.json` with each
   file's size and SHA-256 and each source capture's key and SHA-256.
 - `airflow/logs/dag_id=capture_curation/run_id=.../task_id=.../attempt=1.log`: the task logs,
   written by Airflow remote logging.
@@ -49,18 +49,20 @@ which shows how to create them. `b2-capture-curation` is a sample, not part of t
 environment or from a `.env` in the current directory. You also need
 [uv](https://docs.astral.sh/uv/) and FFmpeg (`ffmpeg` and `ffprobe` on your `PATH`).
 
-The demo writes under a new `demo-<UTC timestamp>/` folder inside your root prefix, starts
-Airflow standalone on this machine (its state goes to `.local/capture-curation/` in the
-current folder), waits for the scheduled run, downloads the release to check every SHA-256,
-and stops Airflow. It took about 90 seconds on an Apple M4 Max: 25 for Airflow to start and 47 for the run.
+The demo downloads the example recording once (87 MB), writes under a new
+`demo-<UTC timestamp>/` folder inside your root prefix, starts Airflow standalone here (state
+in `.local/capture-curation/`), waits for the scheduled run, checks every SHA-256 of the
+release, and stops Airflow. It took 140 seconds on an Apple M4 Max with the recording cached:
+27 for Airflow to start and 57 for the run.
 
 ```bash
 uv tool install git+https://github.com/backblaze-b2-samples/airflow-b2-capture-curation
 b2-capture-curation demo --prefix "$B2_SAMPLE_ROOT"
 ```
 
-It produces the [example output](#example-output). Step by step, with the test inputs in
-`examples/`, a second cycle, the task logs and the Airflow UI: [docs/walkthrough.md](docs/walkthrough.md).
+It produces the [example output](#example-output). Step by step, with the captures
+`b2-capture-curation examples` writes to `examples/`, a second cycle, the task logs and the
+Airflow UI: [docs/walkthrough.md](docs/walkthrough.md).
 To run Airflow in Docker instead, see [Docker Compose](docs/commands.md#docker-compose).
 
 The demo prints its root prefix and the cleanup command. Cleanup deletes every version of the
@@ -90,8 +92,8 @@ Tools such as DVC or LakeFS fit better when you need branching and merging of da
   `pair_timeout_minutes` (60) before it is quarantined as incomplete.
 - Validation is structural: MCAP records with CRC checks and a footer; MP4 through `ffprobe`.
   Content problems such as a frozen camera or sensor dropouts are not detected.
-- The curation settings are DAG params set for the generated captures: `video_fps` 10,
-  `video_width` 320, `sample_hz` 10, `topics` `/imu`, `/odom`, `/camera/frame`,
+- The curation settings are DAG params set for the example captures: `video_fps` 10,
+  `video_width` 320, `sample_hz` 10, `topics` `/camera`, `/imu.plot`, `/pose-vio`,
   `min_duration_s` 2. Set them for your own data with `run --topics` and `run --conf`, in the
   Airflow UI or in the DAG file. Captures without the listed topics or shorter than
   `min_duration_s` are left out, not quarantined: the reason is only in the `validate` task
@@ -126,7 +128,7 @@ demo or `upload` wrote from this folder and everything the DAG wrote under that 
 
 **How do I run it on my own captures?**
 Lay them out as `<site>/<date>/<episode>.mcap` and `.mp4`, upload, and pass your MCAP channel
-names: with the default topics a real recording is usually left out. See
+names: with the default topics, other channel names are left out. See
 [Your own recordings](docs/commands.md#your-own-recordings).
 
 ```bash
@@ -142,8 +144,8 @@ The application key is limited to a prefix and the sample used another one. See
 
 - [docs/commands.md](docs/commands.md): every command, Docker Compose, and other ways to install.
 - [docs/setup-b2.md](docs/setup-b2.md): the bucket and keys.
-- [docs/walkthrough.md](docs/walkthrough.md): the full workflow with the committed examples.
+- [docs/walkthrough.md](docs/walkthrough.md): the full workflow with the example captures.
 - [docs/validation.md](docs/validation.md): a run at volume, with the numbers per cycle.
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): Airflow, boto3, MCAP and FFmpeg licenses.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): Airflow, boto3, MCAP and FFmpeg licenses, and the example data's attribution.
 
 MIT, see [LICENSE](LICENSE).

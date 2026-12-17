@@ -54,25 +54,34 @@ def test_garbage_is_corrupt(tmp_path):
 
 def test_transform_downsamples_and_reencodes(generated, tmp_path):
     m, v = generated["ep-0002"].files
-    opts = Options(video_fps=5, video_width=160, sample_hz=10, topics=("/imu", "/odom"))
+    opts = Options(video_fps=5, video_width=160, sample_hz=10, topics=("/imu.plot", "/pose-vio"))
     stats = downsample_mcap(m, tmp_path / "log.mcap", opts)
-    assert set(stats["topics"]) == {"/imu", "/odom"}
-    assert stats["topics"]["/imu"] <= 31  # 100 Hz over 3 s -> at most 10 Hz
+    assert set(stats["topics"]) == {"/imu.plot", "/pose-vio"}
+    assert stats["topics"]["/imu.plot"] <= 31  # 100 Hz over 3 s -> at most 10 Hz
     out = captures.check_mcap(tmp_path / "log.mcap")
-    assert out.ok and set(out.info["topics"]) == {"/imu", "/odom"}
+    assert out.ok and set(out.info["topics"]) == {"/imu.plot", "/pose-vio"}
     transcode_video(v, tmp_path / "camera.mp4", opts)
     clip = captures.check_mp4(tmp_path / "camera.mp4")
     assert clip.ok and clip.info["width"] == 160
 
 
+def test_default_topics_are_the_example_recording_channels():
+    assert Options().topics == ("/camera", "/imu.plot", "/pose-vio")
+
+
+def test_generated_captures_have_the_default_topics(generated):
+    info = captures.check_mcap(generated["ep-0001"].files[0]).info
+    assert select(info, Options()) == ""
+
+
 def test_filters():
-    info = {"topics": {"/imu": 10, "/odom": 5, "/camera/frame": 3}, "duration_s": 3.0}
+    info = {"topics": {"/camera": 10, "/imu.plot": 5, "/pose-vio": 3}, "duration_s": 3.0}
     assert select(info, Options()) == ""
     assert "shorter" in select(dict(info, duration_s=1.0), Options())
-    assert "missing topics" in select({"topics": {"/imu": 1}, "duration_s": 5}, Options())
+    assert "missing topics" in select({"topics": {"/imu.plot": 1}, "duration_s": 5}, Options())
 
 
 def test_options_validate_params():
-    assert Options.from_params({"topics": "/imu, /odom"}).topics == ("/imu", "/odom")
+    assert Options.from_params({"topics": "/imu.plot, /pose-vio"}).topics == ("/imu.plot", "/pose-vio")
     with pytest.raises(ValueError):
         Options.from_params({"video_width": 321})

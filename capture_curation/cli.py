@@ -1,4 +1,4 @@
-"""b2-capture-curation: generate captures, upload them, run the Airflow DAG and inspect releases.
+"""b2-capture-curation: fetch example captures, upload them, run the Airflow DAG and inspect releases.
 
 A sample, not part of the official B2 CLI. Reads B2_* from the environment or ./.env.
 """
@@ -12,7 +12,7 @@ import time
 from datetime import date
 from pathlib import Path
 
-from . import captures, config, curation, ledger, runner
+from . import captures, config, curation, examples, ledger, runner
 from .store import Store, StorageError
 
 DEFAULT_DATASET = "robot-captures"
@@ -45,6 +45,43 @@ def cmd_generate(a) -> int:
     size = sum(f.stat().st_size for g in made for f in g.files)
     print("Wrote %d captures (%d files, %.1f MB) under %s/%s/%s/" % (len(made), 2 * len(made), size / 1e6, out,
                                                                     a.site, a.date))
+    return 0
+
+
+def _bytes_progress(label: str):
+    """Download progress on stderr: one updating line on a terminal, else a line every 10%."""
+    tty, shown = sys.stderr.isatty(), [-1]
+
+    def show(done: int, total: int) -> None:
+        pct = 100 * done // max(total, 1)
+        if tty:
+            end = "\n" if done >= total else ""
+            print("\r  %s: %.1f of %.1f MB (%d%%)" % (label, done / 1e6, total / 1e6, pct), end=end,
+                  file=sys.stderr, flush=True)
+        elif pct // 10 > shown[0] // 10 or done >= total and shown[0] < 100:
+            say("  %s: %.1f of %.1f MB (%d%%)" % (label, done / 1e6, total / 1e6, pct))
+        shown[0] = pct
+    return show
+
+
+def _size(n: int) -> str:
+    return "%.1f MB" % (n / 1e6) if n >= 1e6 else "%.1f KB" % (n / 1024)
+
+
+def build_examples(out: Path) -> examples.Built:
+    return examples.build(out, runner.STATE / "downloads", progress=_bytes_progress("downloaded"), say=say)
+
+
+def cmd_examples(a) -> int:
+    out = Path(a.dir)
+    say("Writing the example captures under %s: 8 real drone-flight episodes from the TII-RATM dataset "
+        "(CC BY 4.0)." % out)
+    built = build_examples(out)
+    for p, n in built.files:
+        print("  %9s  %s" % (_size(n), p))
+    total = sum(n for _, n in built.files)
+    print("%s %d file%s (%s) under %s" % ("Already up to date:" if built.skipped else "Wrote", len(built.files),
+                                         "" if len(built.files) == 1 else "s", _size(total), out))
     return 0
 
 
@@ -184,11 +221,12 @@ def cmd_demo(a) -> int:
     prefix = config.demo_prefix(base)
     say("Root prefix for this demo: %s" % prefix)
     t0 = time.monotonic()
-    work = runner.STATE / "captures" / runner.slug(prefix)
-    cmd_generate(argparse.Namespace(out=str(work), episodes=a.episodes, corrupt=1, incomplete=1, seconds=a.seconds,
-                                    site="site-a", date=date.today().isoformat(), seed=7, start=0))
+    work = runner.STATE / "examples"
+    say("Preparing the six example captures in %s (the first run downloads an %.0f MB recording)."
+        % (work, examples.SOURCE.size / 1e6))
+    build_examples(work)
     try:
-        upload(s, work, prefix)
+        upload(s, work / "captures", prefix)
         run = run_once(s, prefix, scheduled=True, port=a.port)
     except BaseException:
         say("The demo stopped. To remove what it wrote so far: b2-capture-curation cleanup --prefix %s" % prefix)
@@ -309,7 +347,12 @@ def parser() -> argparse.ArgumentParser:
         sp.add_argument("--prefix", required=required,
                         help="root prefix in the bucket for raw/, staging/, datasets/ and airflow/logs/")
 
-    g = sub.add_parser("generate", help="write synthetic MCAP + MP4 captures, including bad ones")
+    ex = sub.add_parser("examples", help="download the example recording and split it into 8 captures")
+    ex.add_argument("dir", nargs="?", default="examples",
+                    help="output folder (default examples): captures/ and captures-next/ go under it")
+    ex.set_defaults(fn=cmd_examples)
+
+    g = sub.add_parser("generate", help="write synthetic MCAP + MP4 captures for load tests, including bad ones")
     g.add_argument("out", help="output folder; captures go to <out>/<site>/<date>/")
     g.add_argument("--episodes", type=int, default=4, help="good captures (default 4)")
     g.add_argument("--corrupt", type=int, default=1, help="captures with a garbled MCAP log (default 1)")
@@ -326,11 +369,9 @@ def parser() -> argparse.ArgumentParser:
     prefix_arg(u)
     u.set_defaults(fn=cmd_upload)
 
-    d = sub.add_parser("demo", help="generate, upload, run one scheduled cycle and print the release")
+    d = sub.add_parser("demo", help="upload the example captures, run one scheduled cycle and print the release")
     d.add_argument("--prefix", help="base prefix; the demo writes under <base>demo-<UTC timestamp>/ "
                                     "(default %s/)" % config.DEFAULT_PREFIX_ROOT)
-    d.add_argument("--episodes", type=int, default=4)
-    d.add_argument("--seconds", type=float, default=4.0)
     d.add_argument("--port", type=int, help="Airflow API server port (default 8080, or a free one)")
     d.set_defaults(fn=cmd_demo)
 
@@ -377,10 +418,13 @@ def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
     try:
         return a.fn(a)
-    except (config.ConfigError, StorageError, runner.AirflowError, captures.ToolMissing, ValueError) as e:
+    except (config.ConfigError, StorageError, examples.DownloadError, runner.AirflowError, captures.ToolMissing,
+            ValueError) as e:
         print("error: %s" % e, file=sys.stderr)
-        # Exit codes callers can tell apart: 2 configuration or usage, 3 B2, 4 Airflow, 5 FFmpeg missing.
-        for kind, code in ((StorageError, 3), (runner.AirflowError, 4), (captures.ToolMissing, 5)):
+        # Exit codes callers can tell apart: 2 configuration or usage, 3 B2 or the examples download,
+        # 4 Airflow, 5 FFmpeg missing.
+        for kind, code in ((StorageError, 3), (examples.DownloadError, 3), (runner.AirflowError, 4),
+                           (captures.ToolMissing, 5)):
             if isinstance(e, kind):
                 return code
         return 2

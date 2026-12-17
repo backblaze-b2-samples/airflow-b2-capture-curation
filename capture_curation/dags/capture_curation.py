@@ -67,7 +67,7 @@ def _tools() -> dict:
         "video_fps": Param(10, type="integer", minimum=1),
         "video_width": Param(320, type="integer", minimum=16, multipleOf=2),
         "sample_hz": Param(10.0, type="number", exclusiveMinimum=0),
-        "topics": Param(["/imu", "/odom", "/camera/frame"], type="array"),
+        "topics": Param(["/camera", "/imu.plot", "/pose-vio"], type="array"),
         "min_duration_s": Param(2.0, type="number", minimum=0),
         "pair_timeout_minutes": Param(60, type="number", minimum=0),
         "keep_staging": Param(False, type="boolean"),

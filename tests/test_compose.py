@@ -17,5 +17,7 @@ def test_compose_docs_unpause_before_trigger():
     doc = (ROOT / "docs" / "commands.md").read_text()
     section = doc[doc.index("## Docker Compose"):]
     assert "upload examples/captures" in section
+    # The examples are fetched on the host before Compose mounts them read-only.
+    assert section.index("b2-capture-curation examples") < section.index("docker compose up")
     assert section.index("dags unpause capture_curation") < section.index("dags trigger capture_curation")
     assert section.index("b2-capture-curation cleanup") < section.index("docker compose down -v")

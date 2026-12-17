@@ -17,7 +17,7 @@ class Options:
     video_fps: int = 10
     video_width: int = 320
     sample_hz: float = 10.0
-    topics: tuple[str, ...] = ("/imu", "/odom", "/camera/frame")
+    topics: tuple[str, ...] = ("/camera", "/imu.plot", "/pose-vio")  # the examples' channels
     min_duration_s: float = 2.0
 
     @classmethod

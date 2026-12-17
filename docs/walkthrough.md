@@ -1,20 +1,28 @@
 # Walkthrough
 
-This runs the whole workflow from a clone, with the synthetic captures committed in
-`examples/`: a first scheduled cycle that quarantines two bad captures and publishes release
-v1, a check of the release and its task logs in B2, a second cycle triggered from the Airflow
-CLI that publishes v2, a cycle with nothing new, the Airflow UI, and cleanup.
+This runs the whole workflow from a clone, with eight real captures that
+`b2-capture-curation examples` writes to `examples/`: a first scheduled cycle that quarantines
+two bad captures and publishes release v1, a check of the release and its task logs in B2, a
+second cycle triggered from the Airflow CLI that publishes v2, a cycle with nothing new, the
+Airflow UI, and cleanup.
 
-`examples/captures/site-a/2026-01-15/` holds six captures, `ep-0001` to `ep-0006`, each an
-MCAP log and an MP4 clip of 3 seconds. `ep-0005` has a garbled MCAP log and `ep-0006` an MP4 cut
-in half. `examples/captures-next/site-a/2026-01-16/` holds two more good captures, `ep-0007` and
-`ep-0008`. `make examples` regenerates both folders.
+The captures come from one flight of the TII-RATM drone racing dataset, as converted to MCAP
+by Voxel51 (CC BY 4.0, see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#data)). The
+command downloads that 87 MB recording at a pinned revision, checks its SHA-256, and cuts the
+93.3 seconds in which its camera records into eight consecutive episodes of 11.7 seconds. Each
+episode is an MCAP log with every channel's messages in its time window (camera, IMU, pose,
+point clouds, transforms) and a 640x480 MP4 of the same window, re-encoded from the log's H.264
+camera stream. `examples/captures/site-a/2026-01-15/` holds `ep-0001` to `ep-0006`, where
+`ep-0005` has a log whose first chunk fails its CRC check and `ep-0006` an MP4 cut in half.
+`examples/captures-next/site-a/2026-01-16/` holds two more good captures, `ep-0007` and
+`ep-0008`. The files are not committed; the command writes them, and does nothing when they are
+already in place.
 
 ## 1. Set up
 
 This installs the locked dependencies (Airflow 3.4.1 and its Amazon provider, boto3, the MCAP
 library) into `.venv`, installs the `b2-capture-curation` command from this checkout so the
-steps below call it by name, and copies the settings template. Run the steps from the clone's
+steps below call it by name, writes the example captures, and copies the settings template. Run the steps from the clone's
 folder: they read `examples/` and `.env` from there. Create the bucket and key first, fill in
 `.env`, and keep `B2_SAMPLE_ROOT` exported: [setup-b2.md](setup-b2.md).
 
@@ -23,6 +31,7 @@ git clone https://github.com/backblaze-b2-samples/airflow-b2-capture-curation
 cd airflow-b2-capture-curation
 make setup
 make install
+b2-capture-curation examples
 cp .env.example .env
 ```
 
@@ -33,10 +42,18 @@ cp .env.example .env
 - `make setup` and `make install` end without an error.
 - `b2-capture-curation --version` prints the version.
 - `ffprobe -version` prints a version (FFmpeg is installed).
+- `b2-capture-curation examples` shows the download growing to 86.9 MB, then each of the 8
+  episodes, and lists 16 files, 100.5 MB in all. It took 15 seconds on an Apple M4 Max with a
+  fast connection; a second run prints `Already up to date`.
 
 **On disk:**
 
 - `.venv/` exists, and `.env` holds your bucket, region and key.
+- `examples/captures/site-a/2026-01-15/` holds `ep-0001.mcap`, `ep-0001.mp4` through
+  `ep-0006.mcap`, `ep-0006.mp4`: each `.mcap` about 11 MB, each `.mp4` about 1.7 MB, except
+  `ep-0006.mp4` at about 0.8 MB. `examples/captures-next/site-a/2026-01-16/` holds `ep-0007`
+  and `ep-0008`.
+- The recording is cached in `.local/capture-curation/downloads/`.
 
 If a command fails, see [If it does not work](setup-b2.md#if-it-does-not-work).
 
@@ -52,7 +69,7 @@ b2-capture-curation upload examples/captures --prefix "$B2_SAMPLE_ROOT"
 
 **Expected:**
 
-- The terminal counts 12 of 12 files.
+- The terminal announces 12 files, 75.6 MB, and counts 12 of 12.
 - In B2, `<prefix>raw/site-a/2026-01-15/` holds `ep-0001.mcap`, `ep-0001.mp4` through
   `ep-0006.mcap`, `ep-0006.mp4`.
 
@@ -60,7 +77,8 @@ b2-capture-curation upload examples/captures --prefix "$B2_SAMPLE_ROOT"
 
 This starts Airflow standalone for your prefix (API server and UI, scheduler, DAG processor),
 unpauses the `capture_curation` DAG, waits for the scheduled run that starts at once, then
-pauses the DAG and stops Airflow. It took 83 seconds on an Apple M4 Max. The
+pauses the DAG and stops Airflow. It took 90 seconds on an Apple M4 Max: 26 for Airflow to
+start and 57 for the run. The
 run discovers the six captures, quarantines `ep-0005` and `ep-0006`, re-encodes the other four
 with FFmpeg, downsamples their logs with the MCAP library, and publishes release v1.
 
@@ -74,7 +92,8 @@ b2-capture-curation run --scheduled --prefix "$B2_SAMPLE_ROOT"
 
 - A run whose id starts with `scheduled__` reaches `success`.
 - The summary shows release v1 with 4 episodes, 8 files, and 2 quarantined captures:
-  `ep-0005` as corrupt and `ep-0006` as incomplete.
+  `ep-0005` as `corrupt: MCAP log is not readable: CRCValidationError` and `ep-0006` as
+  `incomplete: MP4 has no 'moov' index (truncated)`.
 
 **In B2:**
 
@@ -99,7 +118,10 @@ b2-capture-curation summary --verify --prefix "$B2_SAMPLE_ROOT"
 - The last line reports 8 of 8 files matching the manifest.
 - Opening `manifest.json` from B2 shows `"version": 1`, `"parent": null`, four `episodes` with
   their `files` and `source` keys and hashes, and the two captures under `quarantined`.
-- A curated `camera.mp4` plays as a 320-pixel-wide clip; `ffprobe` reports 10 fps.
+- A curated `camera.mp4` (about 0.2 MB) plays as a 320x240 clip of 11.7 seconds; `ffprobe`
+  reports 10 fps. A curated `log.mcap` (about 1.2 MB) keeps about 330 of the episode's 30,000
+  or so messages: `/camera`, `/imu.plot` and `/pose-vio` at 10 Hz. Each episode's `stats` in
+  the manifest records both counts.
 
 ## 5. Read the task logs from B2
 
@@ -122,7 +144,8 @@ b2-capture-curation logs --task discover --prefix "$B2_SAMPLE_ROOT"
 
 ## 6. Add captures and trigger the second cycle
 
-This uploads the two captures of `examples/captures-next/`, then starts Airflow again and
+This uploads the two captures of `examples/captures-next/` (4 files, 24.9 MB), then starts
+Airflow again and
 triggers one run through the Airflow CLI (`airflow dags trigger`). The run finds only the new
 captures, since v1's manifest lists the first four and the quarantine records cover the other
 two.
@@ -134,7 +157,7 @@ b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
 
 **Expected:**
 
-- A run whose id starts with `manual__` reaches `success`.
+- A run whose id starts with `manual__` reaches `success`; the command took 64 seconds.
 - The summary shows release v2 (parent v1) with 6 episodes, 2 new in this release, and no
   quarantined capture.
 - In B2, `<prefix>datasets/robot-captures/v2/` holds only `ep-0007` and `ep-0008` and its
@@ -153,7 +176,8 @@ b2-capture-curation run --prefix "$B2_SAMPLE_ROOT"
 
 **Expected:**
 
-- The run reaches `success`, and the summary still shows release v2.
+- The run reaches `success` (the command took 41 seconds), and the summary still shows
+  release v2.
 - No `<prefix>datasets/robot-captures/v3/` appears.
 
 ## 8. Trigger from the Airflow UI (optional)
@@ -178,7 +202,7 @@ b2-capture-curation airflow --prefix "$B2_SAMPLE_ROOT" standalone
 
 ## 9. Clean up
 
-This deletes every version of the fourteen files steps 2 and 6 uploaded, everything the DAG
+This deletes every version of the sixteen files steps 2 and 6 uploaded, everything the DAG
 wrote under your prefix (quarantine, staging, releases, task logs), and the local Airflow state
 for the prefix. It refuses a prefix that this folder never uploaded to.
 
@@ -188,7 +212,8 @@ b2-capture-curation cleanup --prefix "$B2_SAMPLE_ROOT"
 
 **Expected:**
 
-- The terminal reports the number of object versions deleted.
+- The terminal reports the number of object versions deleted: 75 after steps 2 to 7 (step 8
+  adds its run's task logs).
 - In B2, nothing is left under `<prefix>`.
 - `.local/capture-curation/airflow/` no longer has a folder for the prefix, so step 3 works
   again from the start.

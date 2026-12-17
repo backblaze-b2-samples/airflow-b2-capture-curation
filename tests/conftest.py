@@ -89,10 +89,10 @@ class FakeStore(Store):
 
 
 def write_big_mcap(path: Path, seconds: int = 12, frame_bytes: int = 100_000, seed: int = 3) -> None:
-    """An MCAP with /imu (100 Hz) and /camera/frame (10 Hz, incompressible payloads), no /odom.
+    """An MCAP with /imu (100 Hz) and /camera/frame (10 Hz, incompressible payloads), none of the default topics.
 
     About 12 MB, so the raw log and a curated log.mcap that keeps /camera/frame are both over
-    the 8 MB multipart threshold. Without /odom, the default topics leave it out.
+    the 8 MB multipart threshold. Without the default topics, a default run leaves it out.
     """
     import json
     import random

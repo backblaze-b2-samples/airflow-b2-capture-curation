@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 
 from capture_curation import cli, config
 from capture_curation.store import AccessDenied, Store
+from capture_curation.transform import Options
 
 DAGS = Path(__file__).resolve().parent.parent / "capture_curation" / "dags"
 
@@ -20,6 +21,7 @@ def test_dag_loads_without_custom_operators(monkeypatch):
     assert [t.task_id for t in dag.tasks] == ["discover", "validate", "transform", "publish"]
     assert {type(t).__name__ for t in dag.tasks} <= {"_PythonDecoratedOperator", "DecoratedMappedOperator"}
     assert dag.max_active_runs == 1 and dag.catchup is False
+    assert tuple(dag.params["topics"]) == Options().topics
     assert dag.timetable.expression == "*/30 * * * *" and dag.timetable.run_immediately is True
 
 

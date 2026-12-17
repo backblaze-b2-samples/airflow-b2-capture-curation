@@ -77,7 +77,8 @@ had been copied, and Airflow standalone was started again:
 
 ## Reproduce it
 
-Generate one day for one site, then upload it under your root prefix:
+`generate` writes synthetic captures for load tests, with the channel names of the default
+`topics`. Generate one day for one site, then upload it under your root prefix:
 
 ```bash
 b2-capture-curation generate captures/day1 --episodes 50 --corrupt 2 --incomplete 2 --seconds 60 --site robot-01 --date 2026-11-02
